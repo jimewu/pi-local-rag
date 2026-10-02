@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.5.9
+
+- **`.Rmd` (R Markdown) is now markdown** — added to `DEFAULT_MARKDOWN_EXTS` and
+  `isMarkdownPath`, so Rmd files are indexed (parent-child chunking) like any
+  other markdown. Rmd is the source of report projects that knit to .docx/
+  .pptx — the agent reads it directly, no conversion needed.
+- **`.ragignore` — repo-local ignore file (gitignore format)** — a `.ragignore`
+  at the case-repo root or any subdirectory (applies to the files at/below it)
+  excludes matching files/directories from indexing AND the md-sync conversion
+  scan, in addition to the config `excludePatterns`. Pattern matching a
+  directory name ignores the whole subtree (e.g. `*.ignore` →
+  `doc.ignore/A.docx`, `doc.ignore/B.pptx`) — no enumeration needed. Checked in
+  `collectFiles`/`collectFilesAsync` (both sync and async walks) and in
+  single-file calls (walks up ancestor directories). Limitation vs git: an
+  directory is pruned, so negations cannot re-include files inside it.
+- **Sibling `.Rmd` rule (md-sync)** — a Word/PowerPoint document
+  (.doc/.docx/.docm/.ppt/.pptx/.pptm) with a same-stem `.Rmd` in the same
+  directory is a knit output of the R Markdown source: `scanMarkdownSync`
+  now reports it as `sibling_rmd` (skipped) instead of `needs_convert`, so
+  `rag auto` never re-converts it. The `.Rmd` itself is indexed as markdown.
+  Coverage report and `rag mdsync` / `rag coverage` output show the new
+  category. Invariant: a document is only skipped when its Rmd source is
+  actually indexable — a sibling `.Rmd` excluded by `.ragignore` does not
+  count (the binary goes back to the normal conversion flow). Sibling match
+  is case-insensitive (`.Rmd`/`.rmd`).
+- Migration note: if a repo already contains an old `report/report.md`
+  conversion AND the project's `report.Rmd` now enters the index, both
+  copies are searchable — prune the stale converted copy manually (or add
+  it to `.ragignore`) if you want the Rmd to be the single source.
+
 ## 0.5.8
 
 - **Tagger upgraded to Qwen3.5-2B** (unsloth GGUF, Q4_K_M) — much newer and

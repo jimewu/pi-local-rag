@@ -38,7 +38,7 @@ function fakeReport(overrides: Partial<CoverageReport> = {}): CoverageReport {
   return {
     root: "/repo",
     markdown: { total: 10, indexed: 7, missing: ["a.md", "b.md"], modified: [] },
-    documents: { total: 5, needs_convert: 2, checksum_missing: 1, up_to_date: 2 },
+    documents: { total: 5, needs_convert: 2, checksum_missing: 1, up_to_date: 2, sibling_rmd: 0 },
     index: { chunks: 100, tokens: 5000, vectors: 100, vectorCoveragePct: 100, lastBuild: "2026-01-01T00:00:00.000Z", stale: false },
     verdict: "needs_convert",
     ...overrides,

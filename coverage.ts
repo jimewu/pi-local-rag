@@ -43,6 +43,8 @@ export interface CoverageReport {
     needs_convert: number;
     checksum_missing: number;
     up_to_date: number;
+    /** Documents skipped because a same-stem .Rmd source sits next to them. */
+    sibling_rmd: number;
   };
   index: {
     chunks: number;
@@ -172,6 +174,7 @@ export async function computeCoverage(
       needs_convert: sync.needs_convert.length,
       checksum_missing: sync.checksum_missing.length,
       up_to_date: sync.up_to_date.length,
+      sibling_rmd: sync.sibling_rmd.length,
     },
     index: {
       chunks: stats.totalChunks,

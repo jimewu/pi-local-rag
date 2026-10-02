@@ -19,15 +19,18 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createReadStream } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
+import { isRagIgnored, ragStackForFile } from "./chunking.ts";
 
-export type MdSyncState = "up_to_date" | "needs_convert" | "checksum_missing";
+export type MdSyncState = "up_to_date" | "needs_convert" | "checksum_missing" | "sibling_rmd";
 
-export type MdSyncReason = "ok" | "no_markdown" | "checksum_changed" | "checksum_missing";
+export type MdSyncReason = "ok" | "no_markdown" | "checksum_changed" | "checksum_missing" | "sibling_rmd";
 
 export interface MdSyncStatus {
   /** Source document (non-md), absolute path. */
   file: string;
-  /** Expected markdown conversion target. */
+  /** Expected markdown conversion target.
+   *  NOTE: for state "sibling_rmd" this points at the sibling .Rmd source
+   *  (a read-only reference, NOT a conversion output). */
   targetMd: string;
   /** Expected checksum sidecar next to the converted md. */
   checksumFile: string;
@@ -39,6 +42,41 @@ export interface MdSyncReport {
   up_to_date: MdSyncStatus[];
   needs_convert: MdSyncStatus[];
   checksum_missing: MdSyncStatus[];
+  /** Documents skipped because a same-stem .Rmd source sits next to them
+   *  (R Markdown report project — the Rmd is the source, the binary is a
+   *  knit output; no conversion needed, the Rmd is indexed as markdown). */
+  sibling_rmd: MdSyncStatus[];
+}
+
+/** Word/PowerPoint extensions for which a same-stem `.Rmd` in the same
+ *  directory marks the binary as a knit output of an R Markdown report
+ *  (the .Rmd is the editable source). Such binaries are never flagged for
+ *  conversion — the .Rmd itself is indexed as markdown. */
+export const SIBLING_RMD_SOURCE_EXTS = new Set([".doc", ".docx", ".docm", ".ppt", ".pptx", ".pptm"]);
+
+/** The same-stem `.Rmd`/`.rmd` sibling of `src` (e.g. `A/report.docx` →
+ *  `A/report.Rmd`), or null. Extension match is case-insensitive (R
+ *  convention is `.Rmd`; `.rmd` also occurs). A sibling that is itself
+ *  excluded by `.ragignore` does NOT count — an ignored Rmd is not
+ *  indexed, so the binary must not be skipped on its account (the
+ *  invariant: a document is only skipped when its Rmd source is actually
+ *  in the knowledge base). */
+export function siblingRmdOf(src: string): string | null {
+  const dir = dirname(src);
+  const stem = basename(src, extname(src));
+  for (const cand of [`${stem}.Rmd`, `${stem}.rmd`]) {
+    const p = join(dir, cand);
+    if (!existsSync(p)) continue;
+    if (isRagIgnored(p, ragStackForFile(p), false)) continue;
+    return p;
+  }
+  return null;
+}
+
+/** True when `src` (e.g. `A/report.docx`) has an indexable same-stem
+ *  `.Rmd`/`.rmd` sibling `A/report.Rmd` (see siblingRmdOf). */
+export function hasSiblingRmd(src: string): boolean {
+  return siblingRmdOf(src) !== null;
 }
 
 /** How the converted markdown is laid out next to the source document. */
@@ -120,7 +158,7 @@ export function readChecksumFile(fp: string): string | null {
  *  (the legacy `_ocr` folders symlink the source pdf) are collapsed by real
  *  path so each document is reported once. */
 export async function scanMarkdownSync(files: string[]): Promise<MdSyncReport> {
-  const report: MdSyncReport = { up_to_date: [], needs_convert: [], checksum_missing: [] };
+  const report: MdSyncReport = { up_to_date: [], needs_convert: [], checksum_missing: [], sibling_rmd: [] };
   const seen = new Set<string>();
   for (const file of files) {
     let real = file;
@@ -131,6 +169,24 @@ export async function scanMarkdownSync(files: string[]): Promise<MdSyncReport> {
     }
     if (seen.has(real)) continue;
     seen.add(real);
+
+    // R Markdown report project: a same-stem .Rmd next to a Word/PowerPoint
+    // file means the binary is a knit output of the Rmd source — skip it
+    // (never re-convert); the .Rmd is indexed as markdown directly.
+    // siblingRmdOf declines the skip when the Rmd itself is .ragignore'd.
+    if (SIBLING_RMD_SOURCE_EXTS.has(extname(file).toLowerCase())) {
+      const sibling = siblingRmdOf(file);
+      if (sibling) {
+        report.sibling_rmd.push({
+          file,
+          targetMd: sibling,
+          checksumFile: "",
+          state: "sibling_rmd",
+          reason: "sibling_rmd",
+        });
+        continue;
+      }
+    }
 
     const target = resolveMdTarget(file);
     const status: MdSyncStatus = {

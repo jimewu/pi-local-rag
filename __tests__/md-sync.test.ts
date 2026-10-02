@@ -5,7 +5,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 vi.mock("@xenova/transformers", () => ({
   pipeline: vi.fn().mockResolvedValue(vi.fn()),
@@ -14,7 +14,7 @@ vi.mock("@xenova/transformers", () => ({
   AutoModelForSequenceClassification: { from_pretrained: vi.fn() },
 }));
 
-import { mdTargetFor, sha256File, readChecksumFile, scanMarkdownSync } from "../index.ts";
+import { mdTargetFor, sha256File, readChecksumFile, scanMarkdownSync, hasSiblingRmd } from "../index.ts";
 import { collectFiles, DOC_CONVERT_EXTS } from "../index.ts";
 
 function makeTree() {
@@ -163,6 +163,104 @@ describe("legacy _ocr layout support", () => {
       const report = await scanMarkdownSync([docx, link]);
       expect(report.up_to_date.length).toBe(1);
       expect(report.needs_convert.length).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("sibling .Rmd (R Markdown source) — skip, never re-convert", () => {
+  it("docx with a same-stem .Rmd next to it goes to sibling_rmd, not needs_convert", async () => {
+    const { root, docx } = makeTree();
+    try {
+      writeFileSync(join(dirname(docx), "B.Rmd"), "---\ntitle: B\n---\n# B\n\nreport body");
+      const report = await scanMarkdownSync([docx]);
+      expect(report.sibling_rmd.length).toBe(1);
+      expect(report.needs_convert.length).toBe(0);
+      expect(report.up_to_date.length).toBe(0);
+      expect(report.sibling_rmd[0]!.file).toBe(docx);
+      expect(report.sibling_rmd[0]!.reason).toBe("sibling_rmd");
+      expect(report.sibling_rmd[0]!.targetMd).toBe(join(dirname(docx), "B.Rmd"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("pptx with a same-stem .Rmd is also skipped", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rag-mdsync-rmd-"));
+    try {
+      const pptx = join(root, "deck.pptx");
+      writeFileSync(pptx, "PK\\x03\\x04 stub");
+      writeFileSync(join(root, "deck.Rmd"), "# deck");
+      const report = await scanMarkdownSync([pptx]);
+      expect(report.sibling_rmd.length).toBe(1);
+      expect(report.needs_convert.length).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("pdf with a same-stem .Rmd still needs conversion (rule is Word/PPT only)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rag-mdsync-rmd-"));
+    try {
+      const pdf = join(root, "scan.pdf");
+      writeFileSync(pdf, "%PDF stub");
+      writeFileSync(join(root, "scan.Rmd"), "# x");
+      const report = await scanMarkdownSync([pdf]);
+      expect(report.needs_convert.length).toBe(1);
+      expect(report.sibling_rmd.length).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("docx WITHOUT a same-stem .Rmd is still flagged", async () => {
+    const { root, docx } = makeTree();
+    try {
+      // Different stem → not a sibling.
+      writeFileSync(join(dirname(docx), "other.Rmd"), "# other");
+      const report = await scanMarkdownSync([docx]);
+      expect(report.needs_convert.length).toBe(1);
+      expect(report.sibling_rmd.length).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lowercase .rmd sibling also counts (case-insensitive extension)", async () => {
+    const { root, docx } = makeTree();
+    try {
+      writeFileSync(join(dirname(docx), "B.rmd"), "# B");
+      const report = await scanMarkdownSync([docx]);
+      expect(report.sibling_rmd.length).toBe(1);
+      expect(report.sibling_rmd[0]!.targetMd).toBe(join(dirname(docx), "B.rmd"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("docx whose sibling .Rmd is .ragignore'd is NOT skipped (the Rmd won't be indexed)", async () => {
+    const { root, docx } = makeTree();
+    try {
+      writeFileSync(join(dirname(docx), "B.Rmd"), "# B");
+      writeFileSync(join(root, ".ragignore"), "B.Rmd\n");
+      const report = await scanMarkdownSync([docx]);
+      expect(report.sibling_rmd.length).toBe(0);
+      expect(report.needs_convert.length).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("hasSiblingRmd helper", () => {
+    const root = mkdtempSync(join(tmpdir(), "rag-mdsync-rmd-"));
+    try {
+      const docx = join(root, "A", "report.docx");
+      mkdirSync(join(root, "A"), { recursive: true });
+      writeFileSync(docx, "PK\\x03\\x04 stub");
+      expect(hasSiblingRmd(docx)).toBe(false);
+      writeFileSync(join(root, "A", "report.Rmd"), "# r");
+      expect(hasSiblingRmd(docx)).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

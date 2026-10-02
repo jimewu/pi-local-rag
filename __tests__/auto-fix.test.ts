@@ -154,6 +154,21 @@ describe("autoCompleteCoverage", () => {
     expect(outcome.after.verdict).toBe("complete");
   });
 
+  it("never converts a docx that has a sibling .Rmd (the Rmd is the source)", async () => {
+    const docx = join(root, "docs", "report.docx");
+    writeFileSync(docx, "PK\x03\x04 new doc");
+    writeFileSync(join(root, "docs", "report.Rmd"), "# R source");
+    const runner: CmdRunner = vi.fn().mockResolvedValue({ ok: true, stderr: "" });
+    const outcome = await autoCompleteCoverage(root, { runner });
+    // sibling rule → the docx is not in needs_convert → no conversion run
+    expect(outcome.actions.converted.length).toBe(0);
+    expect(runner).not.toHaveBeenCalled();
+    expect(outcome.after.documents.sibling_rmd).toBe(1);
+    expect(outcome.after.documents.needs_convert).toBe(0);
+    // the Rmd itself was indexed as markdown
+    expect(outcome.after.markdown.missing.length).toBe(0);
+  });
+
   it("streams progress updates via the onProgress callback", async () => {
     const docx = join(root, "docs", "r.docx");
     writeFileSync(docx, "PK stub");

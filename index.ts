@@ -51,7 +51,7 @@ import { loadConfig, saveConfig, normalizeExt, resolveExtensions } from "./confi
 import { getDbConn, loadIndex, saveIndex, getIndexStats } from "./db.ts";
 import * as repo from "./repository.ts";
 import { applyMetadataSeed, metadataSeedPath, generateMetadataSeed } from "./metadata.ts";
-import { collectFiles, collectFromTracked, collectFromTrackedAsync, isExcludedByConfig } from "./chunking.ts";
+import { collectFiles, collectFromTracked, collectFromTrackedAsync, isExcludedByConfig, isRagIgnored, ragStackForFile } from "./chunking.ts";
 import { scanMarkdownSync } from "./md-sync.ts";
 import { computeCoverage, coverageVerdictLabel } from "./coverage.ts";
 import { autoCompleteCoverage } from "./auto-fix.ts";
@@ -70,10 +70,11 @@ export { getDbConn, closeDbConn, getFreshDbConn, loadIndex, saveIndex, getIndexS
 export { RagDatabase } from "./db.ts";
 export { sha256, chunkText, chunkForFile, chunkMarkdownParentChild, splitSemanticBlocks,
   collectFiles, collectFilesAsync, collectFromTracked, collectFromTrackedAsync,
-  isExcludedByConfig, extractText, getOcrTooling, isSparsePdfText,
+  isExcludedByConfig, isRagIgnored, ragStackForFile, RAGIGNORE_NAME, extractText, getOcrTooling, isSparsePdfText,
 } from "./chunking.ts";
-export { mdTargetFor, legacyOcrTargetFor, resolveMdTarget, sha256File, readChecksumFile, scanMarkdownSync } from "./md-sync.ts";
+export { mdTargetFor, legacyOcrTargetFor, resolveMdTarget, sha256File, readChecksumFile, scanMarkdownSync, hasSiblingRmd, siblingRmdOf, SIBLING_RMD_SOURCE_EXTS } from "./md-sync.ts";
 export type { MdSyncStatus, MdSyncReport, MdSyncState, MdSyncReason, MdTarget, MdSyncStyle } from "./md-sync.ts";
+export type { RagIgnoreEntry } from "./chunking.ts";
 export { computeCoverage, coverageVerdictLabel } from "./coverage.ts";
 export { autoCompleteCoverage, convertOneDocument } from "./auto-fix.ts";
 export type { AutoFixOptions, AutoFixResult, AutoFixOutcome } from "./auto-fix.ts";
@@ -120,7 +121,7 @@ export default function (pi: ExtensionAPI) {
     const report = entry.data ?? {
       root: "", verdict: "complete" as const,
       markdown: { total: 0, indexed: 0, missing: [], modified: [] },
-      documents: { total: 0, needs_convert: 0, checksum_missing: 0, up_to_date: 0 },
+      documents: { total: 0, needs_convert: 0, checksum_missing: 0, up_to_date: 0, sibling_rmd: 0 },
       index: { chunks: 0, tokens: 0, vectors: 0, vectorCoveragePct: 0, lastBuild: "", stale: false },
       timestamp: Date.now(),
     };
@@ -139,7 +140,8 @@ export default function (pi: ExtensionAPI) {
     addLine(th.fg("dim", "  Documents:") + `  ${report.documents.total} total` +
       th.fg("warning", `  · ${report.documents.needs_convert} needs convert`) +
       th.fg("muted", `  · ${report.documents.checksum_missing} checksum missing`) +
-      th.fg("success", `  · ${report.documents.up_to_date} up to date`));
+      th.fg("success", `  · ${report.documents.up_to_date} up to date`) +
+      (report.documents.sibling_rmd ? th.fg("muted", `  · ${report.documents.sibling_rmd} skipped (.Rmd source)`) : ""));
     addLine(th.fg("dim", "  Index:") + `  ${report.index.chunks} chunks / ${report.index.vectors} vectors (${report.index.vectorCoveragePct}%)` +
       (report.index.stale ? th.fg("warning", "  · STALE") : th.fg("success", "  · fresh")));
 
@@ -390,6 +392,7 @@ export default function (pi: ExtensionAPI) {
           th.fg("success", `  ${report.up_to_date.length} up-to-date`),
           th.fg("warning", `  ${report.needs_convert.length} need conversion`),
           th.fg("muted", `  ${report.checksum_missing.length} checksum missing`),
+          th.fg("muted", `  ${report.sibling_rmd.length} skipped (sibling .Rmd source)`),
           "",
         ];
         for (const s of report.needs_convert) {
@@ -540,7 +543,11 @@ export default function (pi: ExtensionAPI) {
           // Union of currently-indexed files and files discovered by walking tracked paths.
           const targetSet = new Set<string>([...trackedFiles]);
           for (const f of indexedFileSet) {
-            if (existsSync(f) && !isExcludedByConfig(f, config.trackedPaths, config.excludePatterns)) {
+            // Retain an already-indexed file only if it still exists AND is
+            // not excluded by config excludePatterns OR by the repo's
+            // .ragignore — otherwise it would be re-indexed right back.
+            if (existsSync(f) && !isExcludedByConfig(f, config.trackedPaths, config.excludePatterns)
+              && !isRagIgnored(f, ragStackForFile(f), false)) {
               targetSet.add(f);
             }
           }
@@ -1006,9 +1013,11 @@ export default function (pi: ExtensionAPI) {
           up_to_date: report.up_to_date.length,
           needs_convert: report.needs_convert.length,
           checksum_missing: report.checksum_missing.length,
+          sibling_rmd: report.sibling_rmd.length,
         },
         needs_convert: report.needs_convert.map(s => ({ file: s.file, target_md: s.targetMd, reason: s.reason })),
         checksum_missing: report.checksum_missing.map(s => ({ file: s.file, target_md: s.targetMd, checksum_file: s.checksumFile })),
+        sibling_rmd: report.sibling_rmd.map(s => ({ file: s.file, rmd_source: s.targetMd })),
         up_to_date: report.up_to_date.map(s => s.file),
       }, null, 2);
       return {
@@ -1018,6 +1027,7 @@ export default function (pi: ExtensionAPI) {
           up_to_date: report.up_to_date.length,
           needs_convert: report.needs_convert.length,
           checksum_missing: report.checksum_missing.length,
+          sibling_rmd: report.sibling_rmd.length,
         } as Record<string, unknown>,
       };
     },

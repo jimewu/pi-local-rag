@@ -99,6 +99,19 @@ describe("computeCoverage", () => {
     expect(report.verdict).toBe("needs_convert");
   });
 
+  it("docx with a sibling .Rmd is counted in sibling_rmd and does not trigger needs_convert", async () => {
+    mkdirSync(join(root, "raw"), { recursive: true });
+    writeFileSync(join(root, "raw", "report.docx"), "PK\x03\x04 stub");
+    writeFileSync(join(root, "raw", "report.Rmd"), "# R source");
+    const report = await computeCoverage(root, { db });
+    expect(report.documents.total).toBe(1);
+    expect(report.documents.sibling_rmd).toBe(1);
+    expect(report.documents.needs_convert).toBe(0);
+    expect(report.verdict).not.toBe("needs_convert");
+    // the .Rmd itself is now markdown and shows up as not-yet-indexed
+    expect(report.markdown.total).toBe(3);
+  });
+
   it("verdict stale when last build is older than 24h", async () => {
     await indexFiles([join(root, "docs", "a.md"), join(root, "docs", "b.md")], {}, db);
     repo.setMetadata(db, repo.MetadataKey.LastBuild, new Date(Date.now() - 25 * 3600 * 1000).toISOString());

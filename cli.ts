@@ -48,6 +48,12 @@ const USAGE = `pi-rag — pi-local-rag 命令列工具
   --json                機器可讀 JSON 輸出
   -h, --help            顯示說明
 
+忽略規則:
+  .ragignore            放在 repo 根目錄或子目錄（gitignore 格式），
+                        指明該 repo 內要被 RAG 忽略的檔名或 pattern
+  同名 .Rmd 自動跳過     docx/pptx 旁邊有同名 .Rmd 時視為 R Markdown
+                        knit 產物，不會被要求轉檔
+
 範例:
   pi-rag status
   pi-rag coverage
@@ -175,7 +181,8 @@ export function formatCoverage(report: CoverageReport, opts: { json: boolean }):
     "  " + D + "Documents:" + RST + `  ${report.documents.total} total` +
       YELLOW + `  · ${report.documents.needs_convert} needs convert` + RST +
       D + `  · ${report.documents.checksum_missing} checksum missing` + RST +
-      GREEN + `  · ${report.documents.up_to_date} up to date` + RST,
+      GREEN + `  · ${report.documents.up_to_date} up to date` + RST +
+      (report.documents.sibling_rmd ? D + `  · ${report.documents.sibling_rmd} skipped (sibling .Rmd source)` + RST : ""),
     "  " + D + "Index:" + RST + `  ${report.index.chunks} chunks / ${report.index.vectors} vectors (${report.index.vectorCoveragePct}%)` +
       (report.index.stale ? YELLOW + "  · STALE" + RST : GREEN + "  · fresh" + RST),
   ];
@@ -194,6 +201,9 @@ export function formatCoverage(report: CoverageReport, opts: { json: boolean }):
   if (report.documents.needs_convert || report.documents.checksum_missing) {
     lines.push("", D + "  → convert with pi-rag auto, or the convert-documents-to-markdown skill + /rag mdsync" + RST);
   }
+  if (report.documents.sibling_rmd) {
+    lines.push(D + `  ℹ ${report.documents.sibling_rmd} 個文件旁邊有同名 .Rmd（R Markdown source），已自動跳過轉檔` + RST);
+  }
 
   return lines.join("\n");
 }
@@ -210,6 +220,7 @@ export async function formatMdsync(root: string, opts: { json: boolean }): Promi
     GREEN + `  ${report.up_to_date.length} up-to-date` + RST,
     YELLOW + `  ${report.needs_convert.length} need conversion` + RST,
     D + `  ${report.checksum_missing.length} checksum missing` + RST,
+    D + `  ${report.sibling_rmd.length} skipped (sibling .Rmd source)` + RST,
     "",
   ];
   for (const s of report.needs_convert) {
@@ -220,6 +231,7 @@ export async function formatMdsync(root: string, opts: { json: boolean }): Promi
   }
   if (docs.length === 0) lines.push(D + "  (no non-md documents found)" + RST);
   lines.push("", D + "Convert via pi-rag auto or the convert-documents-to-markdown skill (anydoc / batch-ocr)." + RST);
+  lines.push(D + "Ignore files/patterns with a .ragignore file (gitignore format) in the repo root or subdirs." + RST);
   return lines.join("\n");
 }
 

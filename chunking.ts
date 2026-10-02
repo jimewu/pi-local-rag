@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync, mkdtempSync, rmSync, writeFileSync, promises as fsPromises } from "node:fs";
-import { extname, basename, join, relative } from "node:path";
+import { extname, basename, dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -78,7 +78,7 @@ export interface ChunkedDoc {
 }
 
 export function isMarkdownPath(fp: string): boolean {
-  return /\.(md|mdx|markdown)$/i.test(fp);
+  return /\.(md|mdx|rmd|markdown)$/i.test(fp);
 }
 
 /** Split section body lines into semantic blocks (paragraphs / lists /
@@ -232,6 +232,118 @@ export function chunkForFile(fp: string, text: string): ChunkedDoc {
   };
 }
 
+// ─── .ragignore — repo-local ignore file (modeled on git's .gitignore) ────
+//
+// A `.ragignore` at the scan root (or in any subdirectory — it applies to
+// the files at/below its own directory) lists gitignore-style patterns for
+// files/directories RAG must not touch: not indexed, not scanned for
+// conversion. It complements the store-level `excludePatterns` (config
+// json): `.ragignore` travels with the repo, so each case repo controls its
+// own exclusions without touching shared config.
+//
+// Limitations vs git: (1) when a whole directory is ignored the walk prunes
+// it, so a negation (`!`) pattern cannot re-include files inside a pruned
+// directory — keep negations outside ignored directories; (2) patterns from
+// different .ragignore files are OR-ed, so a deeper .ragignore cannot
+// override a higher-level one (git allows deep .gitignore to override).
+
+export const RAGIGNORE_NAME = ".ragignore";
+
+export type RagIgnoreEntry = { dir: string; ig: ReturnType<typeof ignore> };
+
+function loadRagignore(dir: string): ReturnType<typeof ignore> | null {
+  const fp = join(dir, RAGIGNORE_NAME);
+  if (!existsSync(fp)) return null; // the common case — avoid the exception
+  try {
+    const content = readFileSync(fp, "utf-8");
+    if (!content.trim()) return null;
+    return ignore().add(content);
+  } catch {
+    return null; // unreadable .ragignore → no local exclusions
+  }
+}
+
+async function loadRagignoreAsync(dir: string): Promise<ReturnType<typeof ignore> | null> {
+  const fp = join(dir, RAGIGNORE_NAME);
+  try {
+    if (!existsSync(fp)) return null;
+    const content = await fsPromises.readFile(fp, "utf-8");
+    if (!content.trim()) return null;
+    return ignore().add(content);
+  } catch {
+    return null;
+  }
+}
+
+/** True when `absPath` matches any active .ragignore, tested relative to
+ *  each entry's own directory (a .ragignore only governs its subtree).
+ *  The `ignore` package already implements git's "a matched directory
+ *  ignores everything below it" — a pattern like `*.ignore` matching the
+ *  directory `doc.ignore/` also ignores `doc.ignore/A.docx` (no need to
+ *  enumerate the contents). For directories also test `rel + "/"` so
+ *  dir-only patterns (`gen/`) match the directory name itself. */
+export function isRagIgnored(absPath: string, stack: RagIgnoreEntry[], isDir: boolean): boolean {
+  for (const { dir, ig } of stack) {
+    const rel = relative(dir, absPath);
+    if (!rel || rel.startsWith("..")) continue;
+    if (isDir ? (ig.ignores(rel) || ig.ignores(rel + "/")) : ig.ignores(rel)) return true;
+  }
+  return false;
+}
+
+/** `.ragignore` entries for `dir` and every ancestor above it, top-down
+ *  (farthest first). Bounded by the filesystem root. */
+function ragStackUpFrom(dir: string): RagIgnoreEntry[] {
+  const stack: RagIgnoreEntry[] = [];
+  let d = dir;
+  for (let guard = 0; guard < 128; guard++) {
+    const ig = loadRagignore(d);
+    if (ig) stack.unshift({ dir: d, ig }); // iterating near→far + unshift ⇒ far→near
+    const parent = dirname(d);
+    if (parent === d) break; // reached the filesystem root
+    d = parent;
+  }
+  return stack;
+}
+
+async function ragStackUpFromAsync(dir: string): Promise<RagIgnoreEntry[]> {
+  const stack: RagIgnoreEntry[] = [];
+  let d = dir;
+  for (let guard = 0; guard < 128; guard++) {
+    const ig = await loadRagignoreAsync(d);
+    if (ig) stack.unshift({ dir: d, ig });
+    const parent = dirname(d);
+    if (parent === d) break; // reached the filesystem root
+    d = parent;
+  }
+  return stack;
+}
+
+/** Active .ragignore stack for a single file: the file's own directory and
+ *  every ancestor (a .ragignore at any level above the file applies to it —
+ *  e.g. one at the repo root). A single-file call doesn't know the walk
+ *  root, so this walks up to the filesystem root — paths are shallow and
+ *  this branch is rare. */
+export function ragStackForFile(absPath: string): RagIgnoreEntry[] {
+  return ragStackUpFrom(dirname(absPath));
+}
+
+async function ragStackForFileAsync(absPath: string): Promise<RagIgnoreEntry[]> {
+  return ragStackUpFromAsync(dirname(absPath));
+}
+
+/** .ragignore files in the ANCESTORS of `dir` (top-down) — used to seed a
+ *  walk so that sub-root scans (e.g. `rag coverage sub/`) still honor the
+ *  repo-root .ragignore, matching git's repo-wide semantics. The walk
+ *  itself loads `dir/.ragignore` on entry. */
+function ragStackForDirAncestors(dir: string): RagIgnoreEntry[] {
+  return ragStackUpFrom(dirname(dir));
+}
+
+async function ragStackForDirAncestorsAsync(dir: string): Promise<RagIgnoreEntry[]> {
+  return ragStackUpFromAsync(dirname(dir));
+}
+
 export function collectFiles(
   dirPath: string,
   exts?: Set<string>,
@@ -265,28 +377,42 @@ export function collectFiles(
     if (stat.isFile()) {
       if (!acceptable(dirPath, stat.size)) return [];
       if (ig && ig.ignores(basename(dirPath))) return [];
+      // Honor any ancestor .ragignore (a .ragignore at any level above the
+      // file applies to it — e.g. one at the repo root).
+      if (isRagIgnored(dirPath, ragStackForFile(dirPath), false)) return [];
       return [dirPath];
     }
   } catch { return []; }
 
+  // Active .ragignore files on the walk path root→current dir (top-down),
+  // seeded with the walk root's ANCESTORS so sub-root scans still honor a
+  // repo-root .ragignore.
+  const ragStack: RagIgnoreEntry[] = ragStackForDirAncestors(root);
+
   function walk(dir: string) {
     try {
+      const rig = loadRagignore(dir);
+      if (rig) ragStack.push({ dir, ig: rig });
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const fp = join(dir, entry.name);
         if (entry.isDirectory()) {
           if (SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-          if (isExcluded(fp)) continue;
+          if (isExcluded(fp) || isRagIgnored(fp, ragStack, true)) continue;
           walk(fp);
         } else {
           const ext = extname(entry.name).toLowerCase();
           if (!allowed.has(ext) && !BINARY_DOC_EXTS.has(ext)) continue;
-          if (isExcluded(fp)) continue;
+          if (isExcluded(fp) || isRagIgnored(fp, ragStack, false)) continue;
           try {
             if (acceptable(fp, statSync(fp).size)) files.push(fp);
           } catch {}
         }
       }
-    } catch {}
+    } catch {
+    } finally {
+      const top = ragStack[ragStack.length - 1];
+      if (top && top.dir === dir) ragStack.pop();
+    }
   }
   walk(root);
   return files;
@@ -341,30 +467,47 @@ export async function collectFilesAsync(
     if (st.isFile()) {
       if (!acceptable(dirPath, st.size)) return [];
       if (ig && ig.ignores(basename(dirPath))) return [];
+      // Honor any ancestor .ragignore (a .ragignore at any level above the
+      // file applies to it — e.g. one at the repo root).
+      if (isRagIgnored(dirPath, await ragStackForFileAsync(dirPath), false)) return [];
       return [dirPath];
     }
   } catch { return []; }
 
+  // Active .ragignore files on the walk path root→current dir (top-down),
+  // seeded with the walk root's ANCESTORS so sub-root scans still honor a
+  // repo-root .ragignore.
+  const ragStack: RagIgnoreEntry[] = await ragStackForDirAncestorsAsync(root);
+
   async function walk(dir: string): Promise<void> {
     let entries: import("node:fs").Dirent[];
     try {
+      const rig = await loadRagignoreAsync(dir);
+      if (rig) ragStack.push({ dir, ig: rig });
       entries = await fsPromises.readdir(dir, { withFileTypes: true });
-    } catch { return; }
-    for (const entry of entries) {
-      const fp = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-        if (isExcluded(fp)) continue;
-        await walk(fp);
-      } else {
-        const ext = extname(entry.name).toLowerCase();
-        if (!allowed.has(ext) && !BINARY_DOC_EXTS.has(ext)) continue;
-        if (isExcluded(fp)) continue;
-        try {
-          const st = await fsPromises.stat(fp);
-          if (acceptable(fp, st.size)) files.push(fp);
-        } catch {}
+    } catch {
+      return;
+    }
+    try {
+      for (const entry of entries) {
+        const fp = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
+          if (isExcluded(fp) || isRagIgnored(fp, ragStack, true)) continue;
+          await walk(fp);
+        } else {
+          const ext = extname(entry.name).toLowerCase();
+          if (!allowed.has(ext) && !BINARY_DOC_EXTS.has(ext)) continue;
+          if (isExcluded(fp) || isRagIgnored(fp, ragStack, false)) continue;
+          try {
+            const st = await fsPromises.stat(fp);
+            if (acceptable(fp, st.size)) files.push(fp);
+          } catch {}
+        }
       }
+    } finally {
+      const top = ragStack[ragStack.length - 1];
+      if (top && top.dir === dir) ragStack.pop();
     }
     // Yield between directories so the event loop can process UI updates.
     await yield_();

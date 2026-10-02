@@ -397,6 +397,81 @@ describe("collectFiles", () => {
     expect(files).not.toContain("/page.md");
     expect(files).not.toContain("/a.md");
   });
+
+  it(".Rmd (R Markdown) is collected by the default markdown allowlist", () => {
+    writeFileSync(join(tmp, "report.Rmd"), "# Rmd report body\n\ncontent");
+    const files = collectFiles(tmp).map(f => f.replace(tmp, ""));
+    expect(files).toContain("/report.Rmd");
+  });
+
+  it(".ragignore at the scan root ignores matching files (gitignore patterns)", () => {
+    // The file's extension (.md) MUST be in the allowlist — otherwise the
+    // walk skips it before the .ragignore check and the test proves nothing.
+    writeFileSync(join(tmp, "a.md"), "x");
+    writeFileSync(join(tmp, "draft.md"), "x");
+    writeFileSync(join(tmp, ".ragignore"), "draft.md\n");
+    const files = collectFiles(tmp).map(f => f.replace(tmp, ""));
+    expect(files).not.toContain("/draft.md");
+    expect(files).toContain("/a.md");
+  });
+
+  it("sub-root scan still honors a .ragignore above the scan root", () => {
+    // `collectFiles(root/sub)` must see the repo-root .ragignore (git's
+    // repo-wide semantics), not just the sub-root's own.
+    mkdirSync(join(tmp, "sub"), { recursive: true });
+    writeFileSync(join(tmp, "sub", "secret.md"), "x");
+    writeFileSync(join(tmp, "sub", "keep.md"), "x");
+    writeFileSync(join(tmp, ".ragignore"), "secret.md\n");
+    const files = collectFiles(join(tmp, "sub")).map(f => f.replace(tmp, ""));
+    expect(files).not.toContain("/sub/secret.md");
+    expect(files).toContain("/sub/keep.md");
+  });
+
+  it(".ragignore: a pattern matching a directory name ignores the whole subtree", () => {
+    // `*.ignore` must ignore doc.ignore/A.docx and doc.ignore/B.pptx
+    // without enumerating the files.
+    mkdirSync(join(tmp, "doc.ignore"), { recursive: true });
+    writeFileSync(join(tmp, "doc.ignore", "A.docx"), "PK\\x03\\x04 stub");
+    writeFileSync(join(tmp, "doc.ignore", "B.pptx"), "PK\\x03\\x04 stub");
+    writeFileSync(join(tmp, "keep.docx"), "PK\\x03\\x04 stub");
+    writeFileSync(join(tmp, ".ragignore"), "*.ignore\n");
+    const files = collectFiles(tmp, DOC_CONVERT_EXTS).map(f => f.replace(tmp, ""));
+    expect(files).toContain("/keep.docx");
+    expect(files.some(f => f.includes("doc.ignore"))).toBe(false);
+  });
+
+  it(".ragignore in a subdirectory applies only below that directory", () => {
+    mkdirSync(join(tmp, "a"), { recursive: true });
+    mkdirSync(join(tmp, "b"), { recursive: true });
+    writeFileSync(join(tmp, "a", "secret.md"), "x");
+    writeFileSync(join(tmp, "b", "secret.md"), "x");
+    writeFileSync(join(tmp, "a", ".ragignore"), "secret.md\n");
+    const files = collectFiles(tmp).map(f => f.replace(tmp, ""));
+    expect(files).not.toContain("/a/secret.md");
+    expect(files).toContain("/b/secret.md");
+  });
+
+  it(".ragignore supports comments, blank lines, and directory patterns", () => {
+    mkdirSync(join(tmp, "gen"), { recursive: true });
+    writeFileSync(join(tmp, "gen", "x.md"), "x");
+    writeFileSync(join(tmp, "top.md"), "x");
+    writeFileSync(join(tmp, ".ragignore"), "# comment line\n\ngen/\n");
+    const files = collectFiles(tmp).map(f => f.replace(tmp, ""));
+    expect(files).not.toContain("/gen/x.md");
+    expect(files).toContain("/top.md");
+  });
+
+  it("single-file call honors an ancestor .ragignore", () => {
+    mkdirSync(join(tmp, "doc.ignore"), { recursive: true });
+    const fp = join(tmp, "doc.ignore", "A.docx");
+    writeFileSync(fp, "PK\\x03\\x04 stub");
+    writeFileSync(join(tmp, ".ragignore"), "*.ignore\n");
+    expect(collectFiles(fp, DOC_CONVERT_EXTS)).toEqual([]);
+    // A file outside the ignored dir is unaffected.
+    const fp2 = join(tmp, "ok.docx");
+    writeFileSync(fp2, "PK\\x03\\x04 stub");
+    expect(collectFiles(fp2, DOC_CONVERT_EXTS)).toEqual([fp2]);
+  });
 });
 
 // ─── collectFromTracked + isExcludedByConfig ────────────────────────────────
@@ -512,6 +587,39 @@ describe("collectFilesAsync", () => {
       const files = (await collectFilesAsync(root, undefined, ["*.md"])).map(f => f.replace(root, ""));
       expect(files).not.toContain("/page.md");
       expect(files).not.toContain("/a.md");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it(".ragignore works the same in the async walk (dir-pattern subtree prune)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rag-async-rig-"));
+    try {
+      mkdirSync(join(root, "doc.ignore"), { recursive: true });
+      writeFileSync(join(root, "doc.ignore", "A.docx"), "PK\\x03\\x04 stub");
+      writeFileSync(join(root, "keep.docx"), "PK\\x03\\x04 stub");
+      writeFileSync(join(root, ".ragignore"), "*.ignore\n");
+      const { collectFilesAsync } = await import("../index.ts");
+      const files = (await collectFilesAsync(root, DOC_CONVERT_EXTS)).map(f => f.replace(root, ""));
+      expect(files).toContain("/keep.docx");
+      expect(files.some(f => f.includes("doc.ignore"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it(".ragignore in a subdirectory applies only below it (async)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rag-async-rig-"));
+    try {
+      mkdirSync(join(root, "a"), { recursive: true });
+      mkdirSync(join(root, "b"), { recursive: true });
+      writeFileSync(join(root, "a", "secret.md"), "x");
+      writeFileSync(join(root, "b", "secret.md"), "x");
+      writeFileSync(join(root, "a", ".ragignore"), "secret.md\n");
+      const { collectFilesAsync } = await import("../index.ts");
+      const files = (await collectFilesAsync(root)).map(f => f.replace(root, ""));
+      expect(files).not.toContain("/a/secret.md");
+      expect(files).toContain("/b/secret.md");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

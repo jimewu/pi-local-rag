@@ -15,8 +15,9 @@ Local hybrid RAG pipeline for the [Pi coding agent](https://github.com/badlogic/
 - **Configurable multilingual embeddings** — default `Xenova/bge-m3` (1024-dim, strong zh/en); swap via env vars
 - **Optional cross-encoder reranker** — default `Xenova/bge-reranker-base`; re-sorts hybrid candidates by (query, section) relevance; disable with `RAG_RERANKER=false`
 - **Parent-child chunking for markdown** — parent = one heading section (≤200 lines), child = paragraph/list/table/code block; a child hit recalls the **whole section** so answers are never taken out of context
-- **Markdown-only index** — the extension never ingests docx/pdf/xlsx/csv directly; it reports conversion state instead (see md-sync below)
-- **md-sync scanner** — `A/B.docx` → `A/B/B.md` + `A/B/B.docx.sha256`; recognizes the legacy `<stem>_ocr/<stem>.md` layout; flags `no_markdown` / `checksum_changed` / `checksum_missing`, collapses symlinked duplicates
+- **Markdown-only index** — the extension never ingests docx/pdf/xlsx/csv directly; it reports conversion state instead (see md-sync below). Markdown = `.md`, `.markdown`, and R Markdown's `.Rmd` (the source of report projects that knit to .docx/.pptx)
+- **md-sync scanner** — `A/B.docx` → `A/B/B.md` + `A/B/B.docx.sha256`; recognizes the legacy `<stem>_ocr/<stem>.md` layout; flags `no_markdown` / `checksum_changed` / `checksum_missing`, collapses symlinked duplicates. A Word/PowerPoint file with a same-stem `.Rmd` next to it is **skipped** — the Rmd is the source, the binary is a knit output (reported as `sibling_rmd`)
+- **`.ragignore`** — repo-local gitignore-format file at the scan root (or in any subdirectory — it applies to the files at/below that directory) for excluding files/directories from indexing and the conversion scan. A pattern that matches a directory name (e.g. `*.ignore` → `doc.ignore/`) ignores the **whole subtree** without enumerating the contents. Complements the store-level `excludePatterns` config: `.ragignore` travels with the repo
 - **Per-project storage** — walks up from cwd looking for `.pi/rag/`; falls back to `~/.pi/rag/` global store. Store creation during index/auto-complete is always anchored at the repo root — a deleted `.pi/rag/` is recreated inside the repo, never silently redirected to the global store
 - **Auto-refresh** — stale index (>24 h) silently refreshed before the next agent turn; manual `/rag refresh` for on-demand incremental updates
 - **Auto-injection** — relevant parent sections appended after the user prompt before every agent turn (KV-cache friendly), with a three-step answering policy: (1) answer from the injected context when sufficient; (2) otherwise run the `rag_query` tool for an active, targeted search; (3) only then fall back to reading/grepping repo files
@@ -255,9 +256,9 @@ pi                    # then start the session
 
 ## How It Works
 
-1. **Index (markdown only)** — `chunkForFile` picks the chunker: markdown files get parent-child chunking (parent = heading section, child = semantic block), everything else falls back to flat line chunks (only reachable via `extraExtensions`). Children are embedded (`bge-m3`, mean-pooled, L2-normalized, sequence length clamped) and stored in SQLite; parents are stored whole for recall.
+1. **Index (markdown only)** — `chunkForFile` picks the chunker: markdown files (`.md` / `.markdown` / `.Rmd`) get parent-child chunking (parent = heading section, child = semantic block), everything else falls back to flat line chunks (only reachable via `extraExtensions`). Children are embedded (`bge-m3`, mean-pooled, L2-normalized, sequence length clamped) and stored in SQLite; parents are stored whole for recall.
 2. **Search** — FTS5 `bm25()` with `trigram` tokenization (CJK-aware) + `sqlite-vec` cosine NN, blended `alpha × BM25 + (1-alpha) × cosine`. Hits are children; each hit recalls its **parent section**. With the reranker enabled (default for `/rag search` / `rag_query`), the top `RAG_RERANK_TOP_K` candidates are re-scored as (query, parent) cross-encoder pairs and re-sorted; low-latency callers (RAG auto-injection) pass `{ rerank: false }`.
-3. **md-sync** — for every non-md document, `scanMarkdownSync` checks whether `A/B/B.md` (or legacy `A/B_ocr/B.md`) exists and whether the recorded sha256 sidecar matches the live source; reports `up_to_date` / `needs_convert` / `checksum_missing`.
+3. **md-sync** — for every non-md document, `scanMarkdownSync` checks whether `A/B/B.md` (or legacy `A/B_ocr/B.md`) exists and whether the recorded sha256 sidecar matches the live source; reports `up_to_date` / `needs_convert` / `checksum_missing` / `sibling_rmd` (Word/PowerPoint files that have a same-stem `.Rmd` source next to them — skipped, never re-converted).
 4. **Auto-inject** — before every agent turn, the prompt is searched (without reranking) and relevant **parent sections** are appended as a hidden `customType: "rag"` message (KV-cache friendly). The message carries a three-step answering policy: answer directly when the injected context is sufficient; if not, run the `rag_query` tool for an active targeted search (passive injection is a single best-effort lookup and often misses — active search usually finds it); only if an active RAG search still falls short, fall back to reading/grepping the repository files. Any lookup failure is swallowed — RAG never blocks the conversation.
 5. **Auto-refresh** — index older than 24 h re-walks tracked paths and re-indexes changed files in the background (throttled to one check/hour).
 
@@ -279,6 +280,24 @@ Config lives in `<ragDir>/config.json`:
 | `excludeExtensions` | `[]` | Default extensions to skip |
 | `trackedPaths` | `[]` | Absolute paths that `/rag rebuild`/`refresh` re-walk |
 | `excludePatterns` | `[]` | Gitignore-style patterns applied when walking tracked paths |
+
+### .ragignore (repo-local ignore file)
+
+A `.ragignore` file — gitignore format (`#` comments, negation `!`, globs, trailing `/` = directory) — placed at the case-repo root (or in any subdirectory, where it applies to the files at/below that directory) excludes matching files and directories from both indexing and the md-sync conversion scan. It is checked in addition to the config's `excludePatterns`, and — unlike that config — it travels with the repo:
+
+```gitignore
+# .ragignore at the case-repo root (comments: full line only, like .gitignore)
+
+# whole directory + everything below (no enumeration needed)
+templates/conf_table/
+
+# any file whose name contains ".bak"
+*.bak*
+```
+
+A pattern that matches a **directory name** ignores the directory and its entire subtree — e.g. `*.ignore` ignores `doc.ignore/A.docx` and `doc.ignore/B.pptx` alike. A `.ragignore` in a subdirectory does not affect sibling directories, but a scan of a subdirectory still honors a `.ragignore` above the scan root (git's repo-wide semantics). Limitations vs git: (1) an ignored directory is pruned, so a negation pattern cannot re-include files inside it; (2) patterns from different `.ragignore` files are OR-ed, so a deeper file cannot override a higher-level one. A `.ragignore` change takes effect on the next walk — `rag rebuild --force` also removes files it newly ignores from the index.
+
+Independently of `.ragignore`, any `.docx`/`.pptx` (or other Word/PowerPoint format: `.doc`/`.docm`/`.ppt`/`.pptm`) that has a same-stem `.Rmd` in the same directory is treated as a knit output of the R Markdown source and is never flagged for conversion — the `.Rmd` is indexed as markdown instead. The sibling match is case-insensitive (`.Rmd`/`.rmd`). If the `.Rmd` itself is excluded by `.ragignore` it does not count — a document is only skipped when its Rmd source is actually in the knowledge base.
 
 ## Testing
 

@@ -15,8 +15,9 @@
 - **可設定的多語言 embedding** — 預設 `Xenova/bge-m3`（1024 維、中英文表現佳）；可透過環境變數更換
 - **可選 cross-encoder reranker** — 預設 `Xenova/bge-reranker-base`；以 (query, section) 相關性重排混合檢索候選；`RAG_RERANKER=false` 可關閉
 - **Markdown 的 parent-child chunking** — parent = 一個 heading 章節（≤200 行），child = 段落/列表/表格/程式碼區塊；命中 child 時召回**整個章節**，避免斷章取義
-- **只索引 markdown** — extension 不直接處理 docx/pdf/xlsx/csv；改為回報轉檔狀態（見下方 md-sync）
-- **md-sync 掃描器** — `A/B.docx` → `A/B/B.md` + `A/B/B.docx.sha256`；相容舊版 `<stem>_ocr/<stem>.md` 配置；標記 `no_markdown` / `checksum_changed` / `checksum_missing`，並以 realpath 收斂 symlink 重複
+- **只索引 markdown** — extension 不直接處理 docx/pdf/xlsx/csv；改為回報轉檔狀態（見下方 md-sync）。markdown = `.md`、`.markdown` 與 R Markdown 的 `.Rmd`（knit 出 .docx/.pptx 的報告專案之原始檔）
+- **md-sync 掃描器** — `A/B.docx` → `A/B/B.md` + `A/B/B.docx.sha256`；相容舊版 `<stem>_ocr/<stem>.md` 配置；標記 `no_markdown` / `checksum_changed` / `checksum_missing`，並以 realpath 收斂 symlink 重複。Word/PowerPoint 檔若旁邊有**同名 `.Rmd`** 會被**跳過**——Rmd 是 source、binary 是 knit 產物（回報為 `sibling_rmd`）
+- **`.ragignore`** — 放在掃描根目錄（或任何子資料夾——作用於該資料夾及其底下的文件）的 repo 本機 gitignore 格式檔，用來把特定檔案/目錄排除在索引與轉檔掃描之外。匹配到**資料夾名稱**的 pattern（例：`*.ignore` → `doc.ignore/`）會忽略**整棵子樹**，不需窮舉。與 store 層級的 `excludePatterns` 設定互補：`.ragignore` 跟 repo 一起走
 - **專案級儲存** — 從 cwd 向上尋找 `.pi/rag/`；退回 `~/.pi/rag/` 全域儲存。索引/自動補齊時的 store 建立一律**錨定在 repo 根**——刪除 `.pi/rag/` 後會在 repo 內重建，絕不靜默寫入全域 store
 - **自動重新整理** — 索引超過 24 小時會在下次 agent turn 前靜默重新整理；`/rag refresh` 可手動增量更新
 - **自動注入** — 每次 agent turn 前將相關的 **parent 章節**附加在使用者提示後（對 KV-cache 友善），並附**三步回答策略**：(1) 注入內容足夠時直接回答；(2) 不足時先跑 `rag_query` 工具主動、針對性地搜尋索引；(3) 主動 RAG 仍不足，才退回用 read/grep 翻看 repo 檔案
@@ -242,9 +243,9 @@ pi                    # 然後啟動 session 開始對話
 
 ## 運作原理
 
-1. **索引（僅 markdown）** — `chunkForFile` 依檔案類型選擇 chunker：markdown 走 parent-child（parent = heading 章節、child = 語意區塊），其他格式退回純行數 chunk（僅可經由 `extraExtensions` 觸及）。child 被 embedding（`bge-m3`、mean pooling、L2 正規化、序列長度受限）並存入 SQLite；parent 完整存放供召回。
+1. **索引（僅 markdown）** — `chunkForFile` 依檔案類型選擇 chunker：markdown（`.md` / `.markdown` / `.Rmd`）走 parent-child（parent = heading 章節、child = 語意區塊），其他格式退回純行數 chunk（僅可經由 `extraExtensions` 觸及）。child 被 embedding（`bge-m3`、mean pooling、L2 正規化、序列長度受限）並存入 SQLite；parent 完整存放供召回。
 2. **檢索** — FTS5 `bm25()`（`trigram` 分詞，CJK 感知）+ `sqlite-vec` 餘弦最近鄰，以 `alpha × BM25 + (1-alpha) × cosine` 混合。命中對象是 child；每個命中召回其 **parent 章節**。啟用 reranker 時（`/rag search` / `rag_query` 預設），前 `RAG_RERANK_TOP_K` 個候選以 (query, parent) cross-encoder 配對重新計分排序；低延遲呼叫端（RAG 自動注入）傳 `{ rerank: false }` 跳過。
-3. **md-sync** — 對每個非 md 文件，`scanMarkdownSync` 檢查 `A/B/B.md`（或舊版 `A/B_ocr/B.md`）是否存在，以及記錄的 sha256 sidecar 是否與目前來源相符；回報 `up_to_date` / `needs_convert` / `checksum_missing`。
+3. **md-sync** — 對每個非 md 文件，`scanMarkdownSync` 檢查 `A/B/B.md`（或舊版 `A/B_ocr/B.md`）是否存在，以及記錄的 sha256 sidecar 是否與目前來源相符；回報 `up_to_date` / `needs_convert` / `checksum_missing` / `sibling_rmd`（旁邊有同名 `.Rmd` source 的 Word/PowerPoint 檔——跳過、不會被要求重新轉檔）。
 4. **自動注入** — 每次 agent turn 前以提示詞檢索（不跑 reranker），將相關 **parent 章節**作為隱藏 `customType: "rag"` 訊息附加（KV-cache 友善）。訊息附**三步回答策略**：注入內容足夠時直接回答；不足時先跑 `rag_query` 工具主動搜尋（被動注入只是單次 best-effort 查詢，常漏掉相關內容——主動搜尋通常找得到）；主動 RAG 仍不足才退回 read/grep 翻看 repo 檔案。任何查詢失敗都會被吞掉——RAG 絕不阻塞對話。
 5. **自動重新整理** — 索引超過 24 小時時，背景重新走訪 tracked paths 並重新索引變更檔案（每小時至多一次檢查）。
 
@@ -266,6 +267,24 @@ pi                    # 然後啟動 session 開始對話
 | `excludeExtensions` | `[]` | 預設要跳過的副檔名 |
 | `trackedPaths` | `[]` | `/rag rebuild`/`refresh` 重新走訪的絕對路徑 |
 | `excludePatterns` | `[]` | 走訪 tracked paths 時套用的 gitignore 風格規則 |
+
+### .ragignore（repo 本機忽略檔）
+
+`.ragignore` 檔案——gitignore 格式（`#` 註解、`!` 否定、glob、結尾 `/` = 目錄）——放在 case-repo 根目錄（或任何子資料夾，作用於該資料夾及其底下的文件），可把匹配的檔案與目錄同時排除在**索引**與 **md-sync 轉檔掃描**之外。它是在 config `excludePatterns` 之外額外檢查的；且與該設定不同，`.ragignore` 會跟 repo 一起走：
+
+```gitignore
+# case-repo 根目錄的 .ragignore（註解只能整行，跟 .gitignore 一樣）
+
+# 整個目錄 + 底下全部（不需窮舉）
+templates/conf_table/
+
+# 檔名包含 ".bak" 的任何檔案
+*.bak*
+```
+
+匹配到**資料夾名稱**的 pattern 會忽略該資料夾及其整棵子樹——例如 `*.ignore` 會同時忽略 `doc.ignore/A.docx` 與 `doc.ignore/B.pptx`。子資料夾的 `.ragignore` 不會影響兄弟資料夾；但對子目錄做掃描時，仍會遵守掃描根以上的 `.ragignore`（git 的 repo 級語意）。與 git 的差異：(1) 被忽略的目錄會被剪枝，因此否定 pattern 無法把其中的檔案重新包含回來；(2) 不同 `.ragignore` 的 pattern 是 OR 關係，深層的檔無法覆寫較高層的規則。`.ragignore` 的變更在下次 walk 時生效——`rag rebuild --force` 也會把它新忽略的檔案從索引移除。
+
+另外，獨立於 `.ragignore`，任何與**同目錄同名 `.Rmd`** 並存的 `.docx`/`.pptx`（或其他 Word/PowerPoint 格式：`.doc`/`.docm`/`.ppt`/`.pptm`）會被視為 R Markdown 的 knit 產物，永遠不會被標記為需要轉檔——改由該 `.Rmd` 以 markdown 身分被索引。同名比對大小寫不敏感（`.Rmd`/`.rmd`）。若該 `.Rmd` 本身被 `.ragignore` 排除，則不適用跳過規則——只有當 Rmd source 確實在知識庫中，binary 才會被跳過。
 
 ## 測試
 

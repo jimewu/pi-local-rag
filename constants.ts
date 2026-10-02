@@ -39,7 +39,11 @@ export const DEFAULT_TEXT_EXTS = [
 // OCR'd/anydoc-converted markdown. The INDEX allowlist is markdown only;
 // every non-md document (docx/pdf/xlsx/csv/…) goes through the convert-to-
 // markdown flow (anydoc / batch-ocr skill) into <name>/<name>.md first.
-export const DEFAULT_MARKDOWN_EXTS = [".md", ".markdown"];
+// NOTE: matched against lowercased extensions (extname(fp).toLowerCase()),
+// so ".rmd" here is R Markdown's ".Rmd" — the source format of report
+// projects that knit to .docx/.pptx. It is indexable markdown in its own
+// right (agent-readable), which is why it lives in the allowlist.
+export const DEFAULT_MARKDOWN_EXTS = [".md", ".markdown", ".rmd"];
 
 // Document formats the convert-documents-to-markdown skill can turn into md
 // (anydoc: Word/PPT/Excel/ODF/RTF/EPUB/PDF/CSV; batch-ocr: scanned PDFs).
