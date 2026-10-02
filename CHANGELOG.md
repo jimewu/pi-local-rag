@@ -13,8 +13,12 @@
   directory name ignores the whole subtree (e.g. `*.ignore` →
   `doc.ignore/A.docx`, `doc.ignore/B.pptx`) — no enumeration needed. Checked in
   `collectFiles`/`collectFilesAsync` (both sync and async walks) and in
-  single-file calls (walks up ancestor directories). Limitation vs git: an
-  directory is pruned, so negations cannot re-include files inside it.
+  single-file calls (walks up ancestor directories). Sub-root scans honor a
+  .ragignore above the scan root; rebuild --force removes newly-ignored files
+  from the index. Limitations vs git: (1) an ignored directory is pruned, so
+  a negation pattern cannot re-include files inside it; (2) patterns from
+  different .ragignore files are OR-ed, so a deeper file cannot override a
+  higher-level one.
 - **Sibling `.Rmd` rule (md-sync)** — a Word/PowerPoint document
   (.doc/.docx/.docm/.ppt/.pptx/.pptm) with a same-stem `.Rmd` in the same
   directory is a knit output of the R Markdown source: `scanMarkdownSync`

@@ -480,14 +480,16 @@ export async function collectFilesAsync(
   const ragStack: RagIgnoreEntry[] = await ragStackForDirAncestorsAsync(root);
 
   async function walk(dir: string): Promise<void> {
+    // loadRagignoreAsync never throws; load BEFORE the push so a readdir
+    // failure can return with nothing pushed (nothing to pop).
+    const rig = await loadRagignoreAsync(dir);
     let entries: import("node:fs").Dirent[];
     try {
-      const rig = await loadRagignoreAsync(dir);
-      if (rig) ragStack.push({ dir, ig: rig });
       entries = await fsPromises.readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
+    if (rig) ragStack.push({ dir, ig: rig });
     try {
       for (const entry of entries) {
         const fp = join(dir, entry.name);
