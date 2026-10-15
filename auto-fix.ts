@@ -140,11 +140,11 @@ export async function autoCompleteCoverage(
   const ragDir = getRagDir({ createIfMissing: true, startDir: root });
   const db = getFreshDbConn(ragDir);
   try {
-    const before = await computeCoverage(root, { excludePatterns: exclude, db });
+    const before = await computeCoverage(root, { excludePatterns: exclude, db, storeDir: ragDir });
     const actions: AutoFixResult = { indexed: [], indexFailed: [], checksummed: [], converted: [], failed: [] };
 
     // 1) checksum missing → record current source hash (trusts existing md)
-    const docs = collectFiles(root, DOC_CONVERT_EXTS, exclude);
+    const docs = collectFiles(root, DOC_CONVERT_EXTS, exclude, ragDir);
     const sync = await scanMarkdownSync(docs);
     for (let i = 0; i < sync.checksum_missing.length; i++) {
       const s = sync.checksum_missing[i]!;
@@ -168,7 +168,7 @@ export async function autoCompleteCoverage(
 
     // 3) index everything (missing + modified + freshly converted). Full walk
     //    with the hash-skip cache is cheap; it also covers the stale case.
-    const mdFiles = collectFiles(root, undefined, exclude);
+    const mdFiles = collectFiles(root, undefined, exclude, ragDir);
     if (mdFiles.length) {
       try {
         await indexFiles(mdFiles, {
@@ -186,7 +186,7 @@ export async function autoCompleteCoverage(
       }
     }
 
-    const after = await computeCoverage(root, { excludePatterns: exclude, db });
+    const after = await computeCoverage(root, { excludePatterns: exclude, db, storeDir: ragDir });
     return { before, actions, after };
   } finally {
     db.close();

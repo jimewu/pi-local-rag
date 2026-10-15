@@ -1281,6 +1281,37 @@ describe("getRagDir (per-project store resolution)", () => {
     expect(getRagDir()).toBe(projectStore);
   });
 
+  it("anchors at the nearest .git root when run from a subdirectory", () => {
+    const repo = resolveTmp(mkdtempSync(join(tmpdir(), "pi-rag-git-")));
+    const sub = join(repo, "src", "deep");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    mkdirSync(sub, { recursive: true });
+    try {
+      process.chdir(sub);
+      // 沒有 .pi/rag 時，store 落在 repo root，不是隨機子目錄
+      expect(getRagDir()).toBe(join(repo, ".pi", "rag"));
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("config and data resolve to the same store (split-brain guard)", async () => {
+    // 舊 bug：session 先讀過 RAG 才建立 project store 時，config.json 進 project、
+    // chunks 留在另一個 store。repo-only 解析 + 明確傳 dir 後不應再發生。
+    const repo = resolveTmp(mkdtempSync(join(tmpdir(), "pi-rag-split-")));
+    try {
+      process.chdir(repo);
+      const { loadConfig, saveConfig } = await import("../config.ts");
+      const dir = getRagDir();
+      saveConfig({ ...loadConfig(dir), ragTopK: 42 }, dir);
+      expect(existsSync(join(dir, "config.json"))).toBe(true);
+      expect(loadConfig(dir).ragTopK).toBe(42);
+      expect(existsSync(join(fakeHome, ".pi", "rag", "config.json"))).toBe(false);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it("walks up to find a parent .pi/rag", () => {
     const sub = join(projectRoot, "src", "deep");
     mkdirSync(sub, { recursive: true });
@@ -1288,13 +1319,15 @@ describe("getRagDir (per-project store resolution)", () => {
     expect(getRagDir()).toBe(join(projectRoot, ".pi", "rag"));
   });
 
-  it("falls back to the global ~/.pi/rag when no project store is in scope", () => {
+  it("creates the store at the working root — there is NO global fallback", () => {
     const isolated = resolveTmp(mkdtempSync(join(tmpdir(), "pi-rag-iso-")));
     try {
       process.chdir(isolated);
       const got = getRagDir();
-      expect(got).toBe(GLOBAL_RAG_DIR());
-      expect(got.startsWith(fakeHome)).toBe(true);
+      expect(got).toBe(join(isolated, ".pi", "rag"));
+      expect(existsSync(got)).toBe(true);            // 補建，而非退回 global
+      expect(got).not.toBe(GLOBAL_RAG_DIR());
+      expect(existsSync(join(fakeHome, ".pi", "rag"))).toBe(false);  // home store 從不被碰
     } finally {
       rmSync(isolated, { recursive: true, force: true });
     }
@@ -1335,8 +1368,10 @@ describe("ensureDir: legacy ~/.pi/lens → ~/.pi/rag migration (global store onl
     savedRagDir = process.env.PI_RAG_DIR;
     savedLegacyDir = process.env.PI_RAG_LEGACY_DIR;
     process.env.HOME = fakeHome;
-    delete process.env.PI_RAG_DIR;
     delete process.env.PI_RAG_LEGACY_DIR;
+    // repo-only 之後 getRagDir() 不再退回 home store，因此**顯式**把 store 指到
+    // fakeHome/.pi/rag，讓 ensureDir() 的 ~/.pi/lens → ~/.pi/rag 遷移被實際走到。
+    process.env.PI_RAG_DIR = join(fakeHome, ".pi", "rag");
     process.chdir(cwdSandbox);
 
     // Populate the legacy dir at the fake home so migration has work to do.

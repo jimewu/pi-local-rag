@@ -20,7 +20,7 @@ import { extname } from "node:path";
 
 import { RST, B, D, GREEN, YELLOW, RED } from "./constants.ts";
 import { DOC_CONVERT_EXTS } from "./constants.ts";
-import { getRagDir, GLOBAL_RAG_DIR } from "./store.ts";
+import { getRagDir } from "./store.ts";
 import { loadConfig } from "./config.ts";
 import { getDbConn, getFreshDbConn, closeDbConn, loadIndex, getIndexStats } from "./db.ts";
 import { collectFiles } from "./chunking.ts";
@@ -98,7 +98,6 @@ export function formatStatus(opts: { json: boolean }): string {
   const stats = getIndexStats(database);
   const index = loadIndex();
   const ragDir = getRagDir();
-  const scope = ragDir === GLOBAL_RAG_DIR() ? "global" : "project";
   const vectorCoverage = stats.totalChunks ? Math.round((stats.embeddedCount / stats.totalChunks) * 100) : 0;
 
   if (opts.json) {
@@ -114,7 +113,6 @@ export function formatStatus(opts: { json: boolean }): string {
       stale: isIndexStale(stats),
       ragConfig: config,
       storagePath: ragDir,
-      storageScope: scope,
     }, null, 2);
   }
 
@@ -129,7 +127,7 @@ export function formatStatus(opts: { json: boolean }): string {
     "  " + label("Total tokens:") + val(stats.totalTokens.toLocaleString()),
     "  " + label("Embedding model:") + D + (stats.embeddingModel || "none") + RST,
     "  " + label("Last build:") + (stats.lastBuild || D + "never" + RST),
-    "  " + label("Storage:") + D + `${ragDir} (${scope})` + RST,
+    "  " + label("Store:") + D + ragDir + RST,
     "",
     "  " + label("RAG injection:") +
       (config.ragEnabled ? GREEN + "enabled" + RST : YELLOW + "disabled" + RST) +

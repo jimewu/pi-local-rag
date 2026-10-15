@@ -13,6 +13,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, relative } from "node:path";
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
+import { getRagDir } from "./store.ts";
 import { getDbConn } from "./db.ts";
 import { collectFiles } from "./chunking.ts";
 import { scanMarkdownSync } from "./md-sync.ts";
@@ -93,13 +94,15 @@ function commonDirPrefix(paths: string[]): string | undefined {
 
 export async function computeCoverage(
   root: string,
-  opts: { excludePatterns?: string[]; db?: Database.Database } = {},
+  opts: { excludePatterns?: string[]; db?: Database.Database; storeDir?: string } = {},
 ): Promise<CoverageReport> {
   const exclude = opts.excludePatterns ?? [];
-  const db = opts.db ?? getDbConn();
+  // 讀谁的 repo，就用那個 repo 的 store；不從 process.cwd() 解析。
+  const storeDir = opts.storeDir ?? getRagDir({ startDir: root });
+  const db = opts.db ?? getDbConn(storeDir);
 
   // 1. markdown vs index
-  const mdFiles = collectFiles(root, undefined, exclude);
+  const mdFiles = collectFiles(root, undefined, exclude, storeDir);
   // A file's identity is compared on two levels so a moved/renamed repo
   // directory doesn't flip the whole report to 0%:
   //   1. resolved realpath — covers symlinked aliases of `root` (e.g.
@@ -138,7 +141,7 @@ export async function computeCoverage(
   }
 
   // 2. non-md documents (md-sync)
-  const docs = collectFiles(root, DOC_CONVERT_EXTS, exclude);
+  const docs = collectFiles(root, DOC_CONVERT_EXTS, exclude, storeDir);
   const sync = await scanMarkdownSync(docs);
 
   // 3. index health

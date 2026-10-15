@@ -4,9 +4,10 @@
  * Index local files → chunk → embed → store → retrieve → inject into LLM context.
  * Uses Transformers.js (ONNX) for local embeddings — zero cloud dependency.
  *
- * Storage is per-cwd: walk up from the working directory looking for a `.pi/rag/`
- * project store; fall back to `~/.pi/rag/` as the global default. The first
- * `/rag index` in a directory with no parent store creates one at cwd.
+ * Storage is **repo-only**: walk up from the working directory looking for a
+ * `.pi/rag/` store; if none exists, create one at the working directory.
+ * There is **no global fallback** — the store is a function of the repo, never
+ * of call order, so config and data can never land in two different stores.
  *
  * /rag index <path>     → index + embed a file or directory
  * /rag search <query>   → hybrid search (BM25 + vector)
@@ -46,7 +47,7 @@ import ignore from "ignore";
 
 import { RST, B, D, GREEN, CYAN } from "./constants.ts";
 import { DOC_CONVERT_EXTS } from "./constants.ts";
-import { getRagDir, GLOBAL_RAG_DIR } from "./store.ts";
+import { getRagDir } from "./store.ts";
 import { loadConfig, saveConfig, normalizeExt, resolveExtensions } from "./config.ts";
 import { getDbConn, loadIndex, saveIndex, getIndexStats } from "./db.ts";
 import * as repo from "./repository.ts";
@@ -296,15 +297,15 @@ export default function (pi: ExtensionAPI) {
       if (cmd === "index") {
         const path = parts[1] || ".";
         if (!existsSync(path)) { ctx.ui.notify(`Path not found: ${path}`, "error"); return; }
-        // Anchor a project-local store at cwd if there isn't one in scope yet.
-        getRagDir({ createIfMissing: true });
+        // Repo-only store: creates <cwd>/.pi/rag when absent.
+        const ragDir = getRagDir();
         const config = loadConfig();
         const absPath = resolve(path);
         if (!config.trackedPaths.includes(absPath)) {
           config.trackedPaths.push(absPath);
           saveConfig(config);
         }
-        const files = collectFiles(absPath, undefined, config.excludePatterns);
+        const files = collectFiles(absPath, undefined, config.excludePatterns, ragDir);
         if (!files.length) { ctx.ui.notify(`No indexable files found in: ${path}`, "warning"); return; }
 
         const total = files.length;
@@ -332,15 +333,13 @@ export default function (pi: ExtensionAPI) {
           onSave() {
             ctx.ui.setStatus("rag", `■ Saving index...`);
           },
-        });
+        }, getDbConn(ragDir));
 
         ctx.ui.setStatus("rag", undefined);
         ctx.ui.setWidget("rag", undefined);
 
         const secs = (result.durationMs / 1000).toFixed(1);
-        const ragDir = getRagDir();
-        const scope = ragDir === GLOBAL_RAG_DIR() ? "global" : "project";
-        ctx.ui.notify(`✅ Indexed ${result.indexed} files (${result.chunks} chunks) · ${result.skipped} unchanged · ${secs}s · tracking ${config.trackedPaths.length} path(s) · ${scope} store`, "info");
+        ctx.ui.notify(`✅ Indexed ${result.indexed} files (${result.chunks} chunks) · ${result.skipped} unchanged · ${secs}s · tracking ${config.trackedPaths.length} path(s) · store ${getRagDir()}`, "info");
         return;
       }
 
@@ -525,10 +524,9 @@ export default function (pi: ExtensionAPI) {
         const rebuildArgs = parts.slice(1);
         const force = rebuildArgs.includes("--force");
 
-        // Anchor the store at the repo (cwd) — rebuild writes the index and
-        // must never silently fall back to the global ~/.pi/rag store.
-        getRagDir({ createIfMissing: true });
-        const database = getDbConn();
+        // Anchor the store at the repo (cwd) — rebuild writes the index.
+        const ragDir = getRagDir();
+        const database = getDbConn(ragDir);
         const config = loadConfig();
         try {
           const indexedRows = database.prepare("SELECT path FROM files").all() as Array<{ path: string }>;
@@ -633,9 +631,8 @@ export default function (pi: ExtensionAPI) {
 
       // ── refresh (on-demand equivalent of the 24h auto-refresh) ──
       if (cmd === "refresh") {
-        // Anchor the store at the repo (cwd) — refresh writes the index and
-        // must never silently fall back to the global ~/.pi/rag store.
-        getRagDir({ createIfMissing: true });
+        // Anchor the store at the repo (cwd) — refresh writes the index.
+        const ragDir = getRagDir();
         const config = loadConfig();
         const index = loadIndex();
         const files = config.trackedPaths.length
@@ -670,7 +667,7 @@ export default function (pi: ExtensionAPI) {
           onSave() {
             ctx.ui.setStatus("rag", `■ Saving index...`);
           },
-        });
+        }, getDbConn(ragDir));
 
         ctx.ui.setStatus("rag", undefined);
         ctx.ui.setWidget("rag", undefined);
@@ -861,7 +858,6 @@ export default function (pi: ExtensionAPI) {
       const label = (k: string) => th.fg("dim", k.padEnd(18));
       const val = (v: string | number) => th.fg("success", String(v));
       const ragDir = getRagDir();
-      const scope = ragDir === GLOBAL_RAG_DIR() ? "global" : "project";
       const lines: string[] = [
         th.bold("🔍 pi-local-rag"),
         "",
@@ -871,7 +867,7 @@ export default function (pi: ExtensionAPI) {
         "  " + label("Total tokens:")   + val(totalTokens.toLocaleString()),
         "  " + label("Embedding model:") + th.fg("dim", stats.embeddingModel || "none"),
         "  " + label("Last build:")     + (stats.lastBuild || th.fg("dim", "never")),
-        "  " + label("Storage:")        + th.fg("dim", `${ragDir} (${scope})`),
+        "  " + label("Storage:")        + th.fg("dim", `${ragDir}`),
         "",
         "  " + label("RAG injection:")  +
           (config.ragEnabled ? th.fg("success", "enabled") : th.fg("warning", "disabled")) +
@@ -922,17 +918,17 @@ export default function (pi: ExtensionAPI) {
     }),
     execute: async (_toolCallId, params) => {
       if (!existsSync(params.path)) return { content: [{ type: "text" as const, text: `Path not found: ${params.path}` }], details: undefined };
-      // Anchor a project-local store at cwd if there isn't one in scope yet.
-      getRagDir({ createIfMissing: true });
+      // Repo-only store: creates <cwd>/.pi/rag when absent.
+      const ragDir = getRagDir();
       const config = loadConfig();
       const absPath = resolve(params.path);
       if (!config.trackedPaths.includes(absPath)) {
         config.trackedPaths.push(absPath);
         saveConfig(config);
       }
-      const files = collectFiles(absPath, undefined, config.excludePatterns);
+      const files = collectFiles(absPath, undefined, config.excludePatterns, ragDir);
       if (!files.length) return { content: [{ type: "text" as const, text: `No indexable files found in: ${params.path}` }], details: undefined };
-      const result = await indexFiles(files, {});
+      const result = await indexFiles(files, {}, getDbConn(ragDir));
       process.stderr.write(`\n`);
       return { content: [{ type: "text" as const, text: `Indexed ${result.indexed} files (${result.chunks} chunks, embeddings generated). ${result.skipped} unchanged. ${(result.durationMs / 1000).toFixed(1)}s` }], details: undefined };
     },
@@ -988,7 +984,6 @@ export default function (pi: ExtensionAPI) {
         lastBuild: stats.lastBuild || "never",
         ragConfig: config,
         storagePath: getRagDir(),
-        storageScope: getRagDir() === GLOBAL_RAG_DIR() ? "global" : "project",
       }, null, 2);
       return { content: [{ type: "text" as const, text }], details: undefined };
     },

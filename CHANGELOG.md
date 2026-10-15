@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.6.0
+
+- **BREAKING (behaviour): the store is repo-only — there is no global fallback.**
+  `getRagDir()` now resolves `$PI_RAG_DIR`/`--rag-dir` → walk-up for an existing
+  `.pi/rag/` → **create** one at the nearest `.git` root (or at the working
+  directory when there is no repo above it). `~/.pi/rag/` is no longer used as a
+  fallback, so a repo can never end up reading or writing someone else's index.
+
+  Why: the old fallback made the store a function of **call order**, not of the
+  repo. `pi.on("before_agent_start")` runs a RAG lookup on the *first user
+  message*, which opened the DB and froze the process-wide connection on
+  `~/.pi/rag` whenever the repo did not have a `.pi/rag` yet. A later
+  `/rag index` then created the project store and wrote `config.json` there
+  (config was resolved per call, the connection was not) — **config in one
+  store, chunks in the other**. The CLI, being a fresh process, then honestly
+  reported `Files indexed: 0` for a repo that had just been indexed. Observed on
+  a real case repo: 45 files / 2,452 chunks in `~/.pi/rag`, 0 in
+  `<repo>/.pi/rag` alongside a `config.json` that tracked that very repo.
+
+- **`db.ts`: one cached connection per resolved store directory** (was a single
+  process-wide instance). `getDbConn(dir?)` accepts a directory; `closeDbConn(dir?)`
+  closes one or all. `getFreshDbConn()` stays uncached (caller closes).
+- **`config.ts`: `loadConfig(dir?)` / `saveConfig(cfg, dir?)`** — callers that have
+  already resolved a store pass it, so config and data cannot diverge.
+- **`store.ts`: repo-root anchoring via `.git`** — running pi from a subdirectory
+  puts the store at the repo root instead of scattering one per subdirectory.
+  `loadConfig()`/`collectFiles()`/`collectFilesAsync()` gained an optional store
+  dir (a scan target may be a single file, so it must not re-anchor on cwd).
+- **Index writes now pass the connection explicitly** (`/rag index`, `/rag refresh`,
+  the `rag_index` tool, `coverage`/`auto`), matching what the auto-inject refresh
+  path already did.
+- **Status output no longer labels a scope.** `rag_status` and `pi-rag status`
+  print `Store: <path>` (and `storagePath` in `--json`); the `storageScope`
+  field is gone — with repo-only stores it was always "project".
+- **Tests**: the global-fallback test became a repo-only test; added
+  "anchors at the nearest .git root when run from a subdirectory" and
+  "config and data resolve to the same store (split-brain guard)".
+  `auto-fix`'s "global store untouched" assertion now fakes `$HOME` (it had been
+  passing only on machines that never had a global store). 188/189 pass; the one
+  remaining failure (`OCR end-to-end`) is pre-existing and needs a real OCR binary.
+
 ## 0.5.9
 
 - **`.Rmd` (R Markdown) is now markdown** — added to `DEFAULT_MARKDOWN_EXTS` and

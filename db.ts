@@ -41,27 +41,49 @@ export interface IndexStats {
 }
 
 export class RagDatabase {
-  private static _instance: Database.Database | null = null;
+  /**
+   * One cached connection **per resolved store directory** (was a single
+   * process-wide instance). A lone instance resolved the store once and froze
+   * it: if the project store appeared later in the session, writes kept going
+   * to the earlier store while `loadConfig()` (never cached) wrote config.json
+   * to the new one. Keying by directory makes that impossible.
+   */
+  private static _instances = new Map<string, Database.Database>();
   private constructor() {}
 
   static get instance(): Database.Database {
-    return RagDatabase._instance ??= RagDatabase.open();
+    return RagDatabase.open();
   }
 
-  static get isOpen(): boolean { return RagDatabase._instance !== null; }
+  static get isOpen(): boolean { return RagDatabase._instances.size > 0; }
 
-  static close(): void {
-    const db = RagDatabase._instance;
-    RagDatabase._instance = null;
-    try {
-      db?.close();
-    } catch (err) {
-      process.stderr.write(`[rag] closeDb() failed: ${(err as Error).message}\n`);
+  /** Close one store's connection, or all of them when `ragDir` is omitted. */
+  static close(ragDir?: string): void {
+    const dirs = ragDir ? [ragDir] : [...RagDatabase._instances.keys()];
+    for (const d of dirs) {
+      const db = RagDatabase._instances.get(d);
+      if (!db) continue;
+      RagDatabase._instances.delete(d);
+      try {
+        db.close();
+      } catch (err) {
+        process.stderr.write(`[rag] closeDb() failed: ${(err as Error).message}\n`);
+      }
     }
   }
 
+  /** Open (or reuse) the cached connection for `ragDir`. */
   static open(ragDir?: string): Database.Database {
     const dir = ragDir ?? getRagDir();
+    const cached = RagDatabase._instances.get(dir);
+    if (cached) return cached;
+    const db = RagDatabase._connect(dir);
+    RagDatabase._instances.set(dir, db);
+    return db;
+  }
+
+  /** Actual connection setup — WAL, sqlite-vec, schema, legacy JSON migration. */
+  private static _connect(dir: string): Database.Database {
     ensureDir(dir);
     const path = dbFile(dir);
     const db = new Database(path);
@@ -80,20 +102,26 @@ export class RagDatabase {
     return db;
   }
 
+  /**
+   * A brand-new, **uncached** connection. Bypasses the per-directory cache — the
+   * caller owns closing it.
+   */
   static getFreshDbConn(ragDir?: string): Database.Database & Disposable {
-    const db = RagDatabase.open(ragDir);
+    const dir = ragDir ?? getRagDir();
+    const db = RagDatabase._connect(dir);
     return Object.assign(db, {
       [Symbol.dispose]: () => db.close(),
     });
   }
 }
 
-export const getDbConn   = () => RagDatabase.instance;
-export const closeDbConn = () => { RagDatabase.close(); };
+export const getDbConn   = (dir?: string) => RagDatabase.open(dir);
+export const closeDbConn = (dir?: string) => { RagDatabase.close(dir); };
 
 /**
- * Returns a brand-new, throwaway DB connection. **Bypasses the singleton** —
- * the caller is responsible for closing it. Use `getDbConn()` for normal access.
+ * Returns a brand-new, throwaway DB connection. **Bypasses the per-directory
+ * cache** — the caller is responsible for closing it. Use `getDbConn(dir?)`
+ * for normal access.
  */
 export const getFreshDbConn = (dir?: string) => RagDatabase.getFreshDbConn(dir);
 

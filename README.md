@@ -18,7 +18,7 @@ Local hybrid RAG pipeline for the [Pi coding agent](https://github.com/badlogic/
 - **Markdown-only index** — the extension never ingests docx/pdf/xlsx/csv directly; it reports conversion state instead (see md-sync below). Markdown = `.md`, `.markdown`, and R Markdown's `.Rmd` (the source of report projects that knit to .docx/.pptx)
 - **md-sync scanner** — `A/B.docx` → `A/B/B.md` + `A/B/B.docx.sha256`; recognizes the legacy `<stem>_ocr/<stem>.md` layout; flags `no_markdown` / `checksum_changed` / `checksum_missing`, collapses symlinked duplicates. A Word/PowerPoint file with a same-stem `.Rmd` next to it is **skipped** — the Rmd is the source, the binary is a knit output (reported as `sibling_rmd`)
 - **`.ragignore`** — repo-local gitignore-format file at the scan root (or in any subdirectory — it applies to the files at/below that directory) for excluding files/directories from indexing and the conversion scan. A pattern that matches a directory name (e.g. `*.ignore` → `doc.ignore/`) ignores the **whole subtree** without enumerating the contents. Complements the store-level `excludePatterns` config: `.ragignore` travels with the repo
-- **Per-project storage** — walks up from cwd looking for `.pi/rag/`; falls back to `~/.pi/rag/` global store. Store creation during index/auto-complete is always anchored at the repo root — a deleted `.pi/rag/` is recreated inside the repo, never silently redirected to the global store
+- **Repo-only storage** — the store is always the repo's own `.pi/rag/`: walk up from the working directory for an existing `.pi/rag/`, else anchor one at the nearest `.git` root (or the working directory when there is none) and create it. **There is no global fallback** — `~/.pi/rag/` is never used, so config and index data can never end up in two different stores
 - **Auto-refresh** — stale index (>24 h) silently refreshed before the next agent turn; manual `/rag refresh` for on-demand incremental updates
 - **Auto-injection** — relevant parent sections appended after the user prompt before every agent turn (KV-cache friendly), with a three-step answering policy: (1) answer from the injected context when sufficient; (2) otherwise run the `rag_query` tool for an active, targeted search; (3) only then fall back to reading/grepping repo files
 - **GPU inference backend (optional)** — route embedding + reranking to a local [`llama-swap`](https://github.com/mostlygeek/llama-swap) server (Qwen3 GGUF on the AMD iGPU via Vulkan, ~3.3× CPU throughput) via `RAG_EMBED_URL` / `RAG_RERANK_URL`; models stay resident side-by-side and each **rotates independently** (unloaded after its own idle `ttl`, exactly like ollama keep_alive)
@@ -264,7 +264,7 @@ pi                    # then start the session
 
 ## Storage
 
-Index data lives in `rag.db` (SQLite WAL, FTS5 + sqlite-vec). Resolution: `$PI_RAG_DIR` → walk-up `.pi/rag/` → `~/.pi/rag/`. The schema carries a version; old indexes are migrated automatically (FTS table rebuilt with trigram, vector table re-dimensioned, files marked for re-embedding).
+Index data lives in `rag.db` (SQLite WAL, FTS5 + sqlite-vec). Resolution: `--rag-dir`/`$PI_RAG_DIR` (explicit override) → walk-up `.pi/rag/` → **create** at the nearest `.git` root, else at the working directory. No global fallback. The schema carries a version; old indexes are migrated automatically (FTS table rebuilt with trigram, vector table re-dimensioned, files marked for re-embedding).
 
 ## Configuration
 

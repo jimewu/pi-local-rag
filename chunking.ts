@@ -348,8 +348,12 @@ export function collectFiles(
   dirPath: string,
   exts?: Set<string>,
   excludePatterns: string[] = [],
+  /** Store whose config supplies the extension allowlist. Pass it when the
+   *  caller already resolved a store — `dirPath` may be a single FILE, and
+   *  re-resolving from cwd can create a store in an unrelated directory. */
+  ragDir?: string,
 ): string[] {
-  const allowed = exts ?? resolveExtensions(loadConfig());
+  const allowed = exts ?? resolveExtensions(loadConfig(ragDir));
   const ig = excludePatterns.length ? ignore().add(excludePatterns) : null;
   const files: string[] = [];
   const root = dirPath;
@@ -438,8 +442,10 @@ export async function collectFilesAsync(
   dirPath: string,
   exts?: Set<string>,
   excludePatterns: string[] = [],
+  /** @see collectFiles — 呼叫端已解析出 store 時請傳入，避免從 cwd 重新解析 */
+  ragDir?: string,
 ): Promise<string[]> {
-  const allowed = exts ?? resolveExtensions(loadConfig());
+  const allowed = exts ?? resolveExtensions(loadConfig(ragDir));
   const ig = excludePatterns.length ? ignore().add(excludePatterns) : null;
   const files: string[] = [];
   const root = dirPath;

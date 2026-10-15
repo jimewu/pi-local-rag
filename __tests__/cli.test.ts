@@ -91,9 +91,9 @@ describe("formatStatus", () => {
   });
 
   it("emits JSON with the same fields", () => {
-    const parsed = JSON.parse(formatStatus({ json: true })) as { files: number; chunks: number; storageScope: string };
+    const parsed = JSON.parse(formatStatus({ json: true })) as { files: number; chunks: number; storagePath: string };
     expect(parsed.files).toBe(0);
     expect(parsed.chunks).toBe(0);
-    expect(parsed.storageScope).toBe("project");
+    expect(parsed.storagePath).toBe(ragDir);
   });
 });

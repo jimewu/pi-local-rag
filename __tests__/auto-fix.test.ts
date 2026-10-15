@@ -189,8 +189,12 @@ describe("autoCompleteCoverage", () => {
     // the repo root (root/.pi/rag) — never the global ~/.pi/rag store, and
     // never under process.cwd() when the caller passes a different root.
     const savedCwd = process.cwd();
+    const savedHome = process.env.HOME;
     const cwd = mkdtempSync(join(tmpdir(), "rag-cwd-"));
+    // 用假 HOME，斷言才不會被「這台機器曾經有 ~/.pi/rag」污染（舊版這條是僥倖通過的）
+    const fakeHome = mkdtempSync(join(tmpdir(), "rag-home-"));
     try {
+      process.env.HOME = fakeHome;
       process.chdir(cwd);
       setRagDirGetter(() => undefined); // let the startDir anchor take effect
       const outcome = await autoCompleteCoverage(root, { runner: fakeAnydocRunner({ root }) });
@@ -203,7 +207,9 @@ describe("autoCompleteCoverage", () => {
       expect(existsSync(join(GLOBAL_RAG_DIR(), "rag.db"))).toBe(false);
     } finally {
       process.chdir(savedCwd);
+      if (savedHome !== undefined) process.env.HOME = savedHome; else delete process.env.HOME;
       rmSync(cwd, { recursive: true, force: true });
+      rmSync(fakeHome, { recursive: true, force: true });
     }
   });
 });

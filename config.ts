@@ -21,16 +21,21 @@ export function defaultConfig(): RagConfig {
   };
 }
 
-export function loadConfig(): RagConfig {
-  const cfgFile = configFile(getRagDir());
+/**
+ * @param ragDir the store to read. **Pass it explicitly** whenever the caller has
+ * already resolved a store: `getRagDir()` re-resolves from cwd, and a config
+ * written to a different store than the data is the split-brain bug this fixes.
+ */
+export function loadConfig(ragDir?: string): RagConfig {
+  const cfgFile = configFile(ragDir ?? getRagDir());
   if (!existsSync(cfgFile)) return defaultConfig();
   try {
     return { ...defaultConfig(), ...JSON.parse(readFileSync(cfgFile, "utf-8")) };
   } catch { return defaultConfig(); }
 }
 
-export function saveConfig(config: RagConfig) {
-  writeFileSync(configFile(getRagDir()), JSON.stringify(config, null, 2));
+export function saveConfig(config: RagConfig, ragDir?: string) {
+  writeFileSync(configFile(ragDir ?? getRagDir()), JSON.stringify(config, null, 2));
 }
 
 /** Normalize a user-supplied extension to lowercase ".ext" form. */

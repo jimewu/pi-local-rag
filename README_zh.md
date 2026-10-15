@@ -18,7 +18,7 @@
 - **只索引 markdown** — extension 不直接處理 docx/pdf/xlsx/csv；改為回報轉檔狀態（見下方 md-sync）。markdown = `.md`、`.markdown` 與 R Markdown 的 `.Rmd`（knit 出 .docx/.pptx 的報告專案之原始檔）
 - **md-sync 掃描器** — `A/B.docx` → `A/B/B.md` + `A/B/B.docx.sha256`；相容舊版 `<stem>_ocr/<stem>.md` 配置；標記 `no_markdown` / `checksum_changed` / `checksum_missing`，並以 realpath 收斂 symlink 重複。Word/PowerPoint 檔若旁邊有**同名 `.Rmd`** 會被**跳過**——Rmd 是 source、binary 是 knit 產物（回報為 `sibling_rmd`）
 - **`.ragignore`** — 放在掃描根目錄（或任何子資料夾——作用於該資料夾及其底下的文件）的 repo 本機 gitignore 格式檔，用來把特定檔案/目錄排除在索引與轉檔掃描之外。匹配到**資料夾名稱**的 pattern（例：`*.ignore` → `doc.ignore/`）會忽略**整棵子樹**，不需窮舉。與 store 層級的 `excludePatterns` 設定互補：`.ragignore` 跟 repo 一起走
-- **專案級儲存** — 從 cwd 向上尋找 `.pi/rag/`；退回 `~/.pi/rag/` 全域儲存。索引/自動補齊時的 store 建立一律**錨定在 repo 根**——刪除 `.pi/rag/` 後會在 repo 內重建，絕不靜默寫入全域 store
+- **只對 repo 的儲存** — store 永遠是該 repo 自己的 `.pi/rag/`：從工作目錄向上找現成的 `.pi/rag/`，找不到就以最近的 `.git` 根（無 `.git` 時用工作目錄）為根**補建**。**沒有全域退回**——`~/.pi/rag/` 不再被使用，config 與索引資料不可能落到兩個 store
 - **自動重新整理** — 索引超過 24 小時會在下次 agent turn 前靜默重新整理；`/rag refresh` 可手動增量更新
 - **自動注入** — 每次 agent turn 前將相關的 **parent 章節**附加在使用者提示後（對 KV-cache 友善），並附**三步回答策略**：(1) 注入內容足夠時直接回答；(2) 不足時先跑 `rag_query` 工具主動、針對性地搜尋索引；(3) 主動 RAG 仍不足，才退回用 read/grep 翻看 repo 檔案
 - **GPU 推理 backend（選用）** — 可透過 `RAG_EMBED_URL` / `RAG_RERANK_URL` 將 embedding + reranking 導向本機 [`llama-swap`](https://github.com/mostlygeek/llama-swap) server（Qwen3 GGUF 跑在 AMD iGPU，Vulkan，吞吐約 CPU 的 3.3 倍）；兩模型**並存**且各自**獨立輪轉**（各自 idle `ttl` 後卸載，等同 ollama keep_alive 語意）
@@ -251,7 +251,7 @@ pi                    # 然後啟動 session 開始對話
 
 ## 儲存
 
-索引資料位於 `rag.db`（SQLite WAL、FTS5 + sqlite-vec）。解析順序：`$PI_RAG_DIR` → 向上尋找 `.pi/rag/` → `~/.pi/rag/`。Schema 帶有版本；舊索引會自動遷移（FTS 表以 trigram 重建、向量表重新調整維度、檔案標記為需重新 embed）。
+索引資料位於 `rag.db`（SQLite WAL、FTS5 + sqlite-vec）。解析順序：`--rag-dir`／`$PI_RAG_DIR`（明確指定）→ 向上尋找 `.pi/rag/` → 以最近的 `.git` 根（無 `.git` 時用工作目錄）**補建**。**沒有全域退回**。Schema 帶有版本；舊索引會自動遷移（FTS 表以 trigram 重建、向量表重新調整維度、檔案標記為需重新 embed）。
 
 ## 設定
 
