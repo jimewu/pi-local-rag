@@ -31,6 +31,9 @@
 - **Index writes now pass the connection explicitly** (`/rag index`, `/rag refresh`,
   the `rag_index` tool, `coverage`/`auto`), matching what the auto-inject refresh
   path already did.
+- **`.pi/rag/` should be gitignored** (README + README_zh now say so). It is
+  machine-local derived data; `case_apply_hygiene.py` (pi-doc-to-skill) adds the
+  guard automatically for case repos.
 - **Status output no longer labels a scope.** `rag_status` and `pi-rag status`
   print `Store: <path>` (and `storagePath` in `--json`); the `storageScope`
   field is gone — with repo-only stores it was always "project".

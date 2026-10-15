@@ -264,6 +264,8 @@ pi                    # then start the session
 
 ## Storage
 
+**Add `.pi/rag/` to your repo's `.gitignore`** — the store is machine-local derived data (SQLite, not human-readable, rewritten on every index); losing it just means re-running `rag auto`/`/rag index`. `case_apply_hygiene.py` in pi-doc-to-skill now adds this guard automatically.
+
 Index data lives in `rag.db` (SQLite WAL, FTS5 + sqlite-vec). Resolution: `--rag-dir`/`$PI_RAG_DIR` (explicit override) → walk-up `.pi/rag/` → **create** at the nearest `.git` root, else at the working directory. No global fallback. The schema carries a version; old indexes are migrated automatically (FTS table rebuilt with trigram, vector table re-dimensioned, files marked for re-embedding).
 
 ## Configuration

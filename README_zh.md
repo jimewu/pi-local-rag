@@ -251,6 +251,8 @@ pi                    # 然後啟動 session 開始對話
 
 ## 儲存
 
+**請把 `.pi/rag/` 加入 repo 的 `.gitignore`**——store 是本機衍生資料（SQLite、人類讀不了、每次索引都會變），掛進 version control 只會產生無法 diff 的二進位變更；不見了就重建。pi-doc-to-skill 的 `case_apply_hygiene.py` 已會自動補這條守則。
+
 索引資料位於 `rag.db`（SQLite WAL、FTS5 + sqlite-vec）。解析順序：`--rag-dir`／`$PI_RAG_DIR`（明確指定）→ 向上尋找 `.pi/rag/` → 以最近的 `.git` 根（無 `.git` 時用工作目錄）**補建**。**沒有全域退回**。Schema 帶有版本；舊索引會自動遷移（FTS 表以 trigram 重建、向量表重新調整維度、檔案標記為需重新 embed）。
 
 ## 設定
