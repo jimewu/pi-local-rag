@@ -84,7 +84,7 @@ import {
   initSchema,
   getOcrTooling,
   isSparsePdfText,
-} from "../index.ts";
+} from "../extensions/index.ts";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -566,7 +566,7 @@ describe("collectFilesAsync", () => {
       mkdirSync(join(root, "src"));
       writeFileSync(join(root, "src", "deep.md"), "x");
 
-      const { collectFilesAsync } = await import("../index.ts");
+      const { collectFilesAsync } = await import("../extensions/index.ts");
       const files = (await collectFilesAsync(root)).map(f => f.replace(root, "")).sort();
       expect(files).toContain("/a.md");
       expect(files).toContain("/b.md");
@@ -583,7 +583,7 @@ describe("collectFilesAsync", () => {
     try {
       writeFileSync(join(root, "page.md"), "<p>x</p>");
       writeFileSync(join(root, "a.md"), "x");
-      const { collectFilesAsync } = await import("../index.ts");
+      const { collectFilesAsync } = await import("../extensions/index.ts");
       const files = (await collectFilesAsync(root, undefined, ["*.md"])).map(f => f.replace(root, ""));
       expect(files).not.toContain("/page.md");
       expect(files).not.toContain("/a.md");
@@ -599,7 +599,7 @@ describe("collectFilesAsync", () => {
       writeFileSync(join(root, "doc.ignore", "A.docx"), "PK\\x03\\x04 stub");
       writeFileSync(join(root, "keep.docx"), "PK\\x03\\x04 stub");
       writeFileSync(join(root, ".ragignore"), "*.ignore\n");
-      const { collectFilesAsync } = await import("../index.ts");
+      const { collectFilesAsync } = await import("../extensions/index.ts");
       const files = (await collectFilesAsync(root, DOC_CONVERT_EXTS)).map(f => f.replace(root, ""));
       expect(files).toContain("/keep.docx");
       expect(files.some(f => f.includes("doc.ignore"))).toBe(false);
@@ -616,7 +616,7 @@ describe("collectFilesAsync", () => {
       writeFileSync(join(root, "a", "secret.md"), "x");
       writeFileSync(join(root, "b", "secret.md"), "x");
       writeFileSync(join(root, "a", ".ragignore"), "secret.md\n");
-      const { collectFilesAsync } = await import("../index.ts");
+      const { collectFilesAsync } = await import("../extensions/index.ts");
       const files = (await collectFilesAsync(root)).map(f => f.replace(root, ""));
       expect(files).not.toContain("/a/secret.md");
       expect(files).toContain("/b/secret.md");
@@ -631,14 +631,14 @@ describe("collectFilesAsync", () => {
 describe("indexFiles --force", () => {
   let tmp: string;
   let savedRagDir: string | undefined;
-  let mod: typeof import("../index.ts");
+  let mod: typeof import("../extensions/index.ts");
 
   beforeAll(async () => {
     tmp = realpathSync(mkdtempSync(join(tmpdir(), "rag-force-")));
     savedRagDir = process.env.PI_RAG_DIR;
     process.env.PI_RAG_DIR = tmp;
     vi.resetModules();
-    mod = await import("../index.ts");
+    mod = await import("../extensions/index.ts");
   });
 
   afterAll(() => {
@@ -1101,10 +1101,10 @@ describe("Storage (loadConfig/saveConfig/loadIndex/saveIndex/ensureDir)", () => 
   let ragDir: string;
   let legacyDir: string;
   // Bound at beforeAll-time via fresh module import.
-  let loadConfig: typeof import("../index.ts").loadConfig;
-  let saveConfig: typeof import("../index.ts").saveConfig;
-  let loadIndex: typeof import("../index.ts").loadIndex;
-  let saveIndex: typeof import("../index.ts").saveIndex;
+  let loadConfig: typeof import("../extensions/index.ts").loadConfig;
+  let saveConfig: typeof import("../extensions/index.ts").saveConfig;
+  let loadIndex: typeof import("../extensions/index.ts").loadIndex;
+  let saveIndex: typeof import("../extensions/index.ts").saveIndex;
 
   beforeAll(async () => {
     ragDir = mkdtempSync(join(tmpdir(), "pi-rag-storage-"));
@@ -1115,7 +1115,7 @@ describe("Storage (loadConfig/saveConfig/loadIndex/saveIndex/ensureDir)", () => 
     rmSync(legacyDir, { recursive: true, force: true });
 
     vi.resetModules();
-    const mod = await import("../index.ts");
+    const mod = await import("../extensions/index.ts");
     ({ loadConfig, saveConfig, loadIndex, saveIndex } = mod);
   });
 
@@ -1184,7 +1184,7 @@ describe("Storage (loadConfig/saveConfig/loadIndex/saveIndex/ensureDir)", () => 
     // Insert directly via a fresh (non-singleton) connection, then read back
     // through loadIndex. saveIndex is now a no-op (writes are transactional
     // in indexFiles); loadIndex hydrates the legacy IndexMeta shape from SQLite.
-    const mod = await import("../index.ts");
+    const mod = await import("../extensions/index.ts");
     const db = mod.getFreshDbConn();
     try {
       const r = db.prepare(`
@@ -1234,8 +1234,8 @@ describe("getRagDir (per-project store resolution)", () => {
   let savedCwd: string;
   let savedHome: string | undefined;
   let savedRagDir: string | undefined;
-  let getRagDir: typeof import("../index.ts").getRagDir;
-  let GLOBAL_RAG_DIR: typeof import("../index.ts").GLOBAL_RAG_DIR;
+  let getRagDir: typeof import("../extensions/index.ts").getRagDir;
+  let GLOBAL_RAG_DIR: typeof import("../extensions/index.ts").GLOBAL_RAG_DIR;
 
   // macOS resolves /var/folders/... → /private/var/folders/... through symlink.
   // mkdtempSync returns one form; process.cwd() after chdir returns the realpath.
@@ -1252,7 +1252,7 @@ describe("getRagDir (per-project store resolution)", () => {
     delete process.env.PI_RAG_DIR;
 
     vi.resetModules();
-    ({ getRagDir, GLOBAL_RAG_DIR } = await import("../index.ts"));
+    ({ getRagDir, GLOBAL_RAG_DIR } = await import("../extensions/index.ts"));
   });
 
   afterAll(() => {
@@ -1356,7 +1356,7 @@ describe("ensureDir: legacy ~/.pi/lens → ~/.pi/rag migration (global store onl
   let savedHome: string | undefined;
   let savedRagDir: string | undefined;
   let savedLegacyDir: string | undefined;
-  let loadIndex: typeof import("../index.ts").loadIndex;
+  let loadIndex: typeof import("../extensions/index.ts").loadIndex;
 
   beforeAll(async () => {
     fakeHome = realpathSync(mkdtempSync(join(tmpdir(), "pi-rag-home-")));
@@ -1398,7 +1398,7 @@ describe("ensureDir: legacy ~/.pi/lens → ~/.pi/rag migration (global store onl
     }));
 
     vi.resetModules();
-    ({ loadIndex } = await import("../index.ts"));
+    ({ loadIndex } = await import("../extensions/index.ts"));
   });
 
   afterAll(() => {
@@ -1426,7 +1426,7 @@ describe("ensureDir: legacy ~/.pi/lens → ~/.pi/rag migration (global store onl
 
 // ─── isIndexStale ───────────────────────────────────────────────────────────
 
-import { isIndexStale, type IndexStats } from "../index.ts";
+import { isIndexStale, type IndexStats } from "../extensions/index.ts";
 
 describe("isIndexStale", () => {
   const DAY_MS = 24 * 60 * 60 * 1000;
@@ -1469,8 +1469,8 @@ describe("before_agent_start: 24h auto-refresh", () => {
   let cwdSandbox: string;
   let savedCwd: string;
   let savedRagDir: string | undefined;
-  let mod: typeof import("../index.ts");
-  let extensionFactory: typeof import("../index.ts").default;
+  let mod: typeof import("../extensions/index.ts");
+  let extensionFactory: typeof import("../extensions/index.ts").default;
 
   function makePi() {
     let hookFn: ((event: any, ctx: any) => Promise<any>) | undefined;
@@ -1531,7 +1531,7 @@ describe("before_agent_start: 24h auto-refresh", () => {
     process.chdir(cwdSandbox);
 
     vi.resetModules();
-    mod = await import("../index.ts");
+    mod = await import("../extensions/index.ts");
     extensionFactory = mod.default;
   });
 
@@ -1594,11 +1594,11 @@ describe("before_agent_start: 24h auto-refresh", () => {
 // including the exception path. This is the C# `using` / Java try-with-resources
 // pattern, adapted for TypeScript.
 describe("getFreshDbConn: [Symbol.dispose] for `using` declaration", () => {
-  let mod: typeof import("../index.ts");
+  let mod: typeof import("../extensions/index.ts");
   let ragDir: string;
 
   beforeAll(async () => {
-    mod = await import("../index.ts");
+    mod = await import("../extensions/index.ts");
   });
 
   beforeEach(() => {

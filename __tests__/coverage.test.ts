@@ -36,9 +36,9 @@ vi.mock("@xenova/transformers", () => {
   };
 });
 
-import { computeCoverage, indexFiles } from "../index.ts";
+import { computeCoverage, indexFiles } from "../extensions/index.ts";
 import { closeDbConn } from "../db.ts";
-import { initSchema } from "../index.ts";
+import { initSchema } from "../extensions/index.ts";
 import * as repo from "../repository.ts";
 
 function makeRepo() {

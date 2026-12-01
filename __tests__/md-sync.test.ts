@@ -14,8 +14,8 @@ vi.mock("@xenova/transformers", () => ({
   AutoModelForSequenceClassification: { from_pretrained: vi.fn() },
 }));
 
-import { mdTargetFor, sha256File, readChecksumFile, scanMarkdownSync, hasSiblingRmd } from "../index.ts";
-import { collectFiles, DOC_CONVERT_EXTS } from "../index.ts";
+import { mdTargetFor, sha256File, readChecksumFile, scanMarkdownSync, hasSiblingRmd } from "../extensions/index.ts";
+import { collectFiles, DOC_CONVERT_EXTS } from "../extensions/index.ts";
 
 function makeTree() {
   const root = mkdtempSync(join(tmpdir(), "rag-mdsync-"));

@@ -56,7 +56,7 @@ import {
   isRerankerEnabled,
   initSchema,
   sha256,
-} from "../index.ts";
+} from "../extensions/index.ts";
 import { closeDbConn } from "../db.ts";
 
 function createTestDb(chunks: Array<{ content: string; parentId?: string | null }>): Database.Database {

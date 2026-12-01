@@ -30,7 +30,7 @@ const EMBED_TIMEOUT = 120_000;
 process.env.RAG_EMBEDDING_DIM = "1024";
 process.env.RAG_RERANKER = "false";
 
-const { embed, cosineSimilarity, hybridSearch, sha256, initSchema } = await import("../index.ts");
+const { embed, cosineSimilarity, hybridSearch, sha256, initSchema } = await import("../extensions/index.ts");
 const { VECTOR_DIM } = await import("../constants.ts");
 
 // Close the cached DB singleton after every test so it can't leak into the next test

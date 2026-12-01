@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { load as loadVec } from "sqlite-vec";
-import { initSchema } from "../index.ts";
+import { initSchema } from "../extensions/index.ts";
 import * as repo from "../repository.ts";
 import { loadMetadataSeed, applyMetadataSeed } from "../metadata.ts";
 

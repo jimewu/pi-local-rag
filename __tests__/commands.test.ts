@@ -41,7 +41,7 @@ describe("/rag command handlers (pi session)", () => {
   });
 
   async function loadHandler(): Promise<{ handler: RagHandler; pi: MockPi; ctx: Record<string, unknown> }> {
-    const mod = await import("../index.ts");
+    const mod = await import("../extensions/index.ts");
     const commands: Record<string, { handler: RagHandler }> = {};
     const appended: Array<[string, unknown]> = [];
     const widgets: Array<[string, unknown]> = [];
