@@ -34,11 +34,11 @@ vi.mock("@xenova/transformers", () => {
   };
 });
 
-import { autoCompleteCoverage, convertOneDocument } from "../index.ts";
+import { autoCompleteCoverage, convertOneDocument } from "../extensions/index.ts";
 import type { CmdRunner } from "../auto-fix.ts";
 import { closeDbConn } from "../db.ts";
 import { setRagDirGetter } from "../store.ts";
-import { mdTargetFor, readChecksumFile } from "../index.ts";
+import { mdTargetFor, readChecksumFile } from "../extensions/index.ts";
 
 function makeRepo() {
   const root = mkdtempSync(join(tmpdir(), "rag-auto-"));

@@ -40,51 +40,51 @@
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import type { AutocompleteItem } from "@mariozechner/pi-tui";
 import { Box, Text } from "@mariozechner/pi-tui";
-import type { CoverageReport } from "./coverage.ts";import { Type } from "@sinclair/typebox";
+import type { CoverageReport } from "../coverage.ts";import { Type } from "@sinclair/typebox";
 import { existsSync } from "node:fs";
 import { resolve, extname, basename, relative } from "node:path";
 import ignore from "ignore";
 
-import { RST, B, D, GREEN, CYAN } from "./constants.ts";
-import { DOC_CONVERT_EXTS } from "./constants.ts";
-import { getRagDir } from "./store.ts";
-import { loadConfig, saveConfig, normalizeExt, resolveExtensions } from "./config.ts";
-import { getDbConn, loadIndex, saveIndex, getIndexStats } from "./db.ts";
-import * as repo from "./repository.ts";
-import { applyMetadataSeed, metadataSeedPath, generateMetadataSeed } from "./metadata.ts";
-import { collectFiles, collectFromTracked, collectFromTrackedAsync, isExcludedByConfig, isRagIgnored, ragStackForFile } from "./chunking.ts";
-import { scanMarkdownSync } from "./md-sync.ts";
-import { computeCoverage, coverageVerdictLabel } from "./coverage.ts";
-import { autoCompleteCoverage } from "./auto-fix.ts";
-import { isRerankerEnabled } from "./embed.ts";
-import { hybridSearch } from "./search.ts";
-import { indexFiles, isIndexStale } from "./indexing.ts";
+import { RST, B, D, GREEN, CYAN } from "../constants.ts";
+import { DOC_CONVERT_EXTS } from "../constants.ts";
+import { getRagDir } from "../store.ts";
+import { loadConfig, saveConfig, normalizeExt, resolveExtensions } from "../config.ts";
+import { getDbConn, loadIndex, saveIndex, getIndexStats } from "../db.ts";
+import * as repo from "../repository.ts";
+import { applyMetadataSeed, metadataSeedPath, generateMetadataSeed } from "../metadata.ts";
+import { collectFiles, collectFromTracked, collectFromTrackedAsync, isExcludedByConfig, isRagIgnored, ragStackForFile } from "../chunking.ts";
+import { scanMarkdownSync } from "../md-sync.ts";
+import { computeCoverage, coverageVerdictLabel } from "../coverage.ts";
+import { autoCompleteCoverage } from "../auto-fix.ts";
+import { isRerankerEnabled } from "../embed.ts";
+import { hybridSearch } from "../search.ts";
+import { indexFiles, isIndexStale } from "../indexing.ts";
 
 // Re-export the public surface so existing consumers of `pi-local-rag` keep
 // working (tests, downstream code that imports from the package root).
-export { DEFAULT_TEXT_EXTS, DEFAULT_MARKDOWN_EXTS, DOC_CONVERT_EXTS } from "./constants.ts";
-export { getRagDir, GLOBAL_RAG_DIR, LEGACY_DIR } from "./store.ts";
-export type { RagConfig } from "./config.ts";
-export { loadConfig, saveConfig, defaultConfig, normalizeExt, resolveExtensions } from "./config.ts";
-export type { Chunk, IndexMeta, IndexStats } from "./db.ts";
-export { getDbConn, closeDbConn, getFreshDbConn, loadIndex, saveIndex, getIndexStats, initSchema } from "./db.ts";
-export { RagDatabase } from "./db.ts";
+export { DEFAULT_TEXT_EXTS, DEFAULT_MARKDOWN_EXTS, DOC_CONVERT_EXTS } from "../constants.ts";
+export { getRagDir, GLOBAL_RAG_DIR, LEGACY_DIR } from "../store.ts";
+export type { RagConfig } from "../config.ts";
+export { loadConfig, saveConfig, defaultConfig, normalizeExt, resolveExtensions } from "../config.ts";
+export type { Chunk, IndexMeta, IndexStats } from "../db.ts";
+export { getDbConn, closeDbConn, getFreshDbConn, loadIndex, saveIndex, getIndexStats, initSchema } from "../db.ts";
+export { RagDatabase } from "../db.ts";
 export { sha256, chunkText, chunkForFile, chunkMarkdownParentChild, splitSemanticBlocks,
   collectFiles, collectFilesAsync, collectFromTracked, collectFromTrackedAsync,
   isExcludedByConfig, isRagIgnored, ragStackForFile, RAGIGNORE_NAME, extractText, getOcrTooling, isSparsePdfText,
-} from "./chunking.ts";
-export { mdTargetFor, legacyOcrTargetFor, resolveMdTarget, sha256File, readChecksumFile, scanMarkdownSync, hasSiblingRmd, siblingRmdOf, SIBLING_RMD_SOURCE_EXTS } from "./md-sync.ts";
-export type { MdSyncStatus, MdSyncReport, MdSyncState, MdSyncReason, MdTarget, MdSyncStyle } from "./md-sync.ts";
-export type { RagIgnoreEntry } from "./chunking.ts";
-export { computeCoverage, coverageVerdictLabel } from "./coverage.ts";
-export { autoCompleteCoverage, convertOneDocument } from "./auto-fix.ts";
-export type { AutoFixOptions, AutoFixResult, AutoFixOutcome } from "./auto-fix.ts";
-export type { CoverageReport, CoverageVerdict } from "./coverage.ts";
-export { embed, embedBatch, rerank, isRerankerEnabled } from "./embed.ts";
-export type { ScoredChunk, ParentContent } from "./search.ts";
-export { cosineSimilarity, normalize, hybridSearch } from "./search.ts";
-export { isIndexStale, indexFiles } from "./indexing.ts";
-export type { ProgressCallbacks } from "./indexing.ts";
+} from "../chunking.ts";
+export { mdTargetFor, legacyOcrTargetFor, resolveMdTarget, sha256File, readChecksumFile, scanMarkdownSync, hasSiblingRmd, siblingRmdOf, SIBLING_RMD_SOURCE_EXTS } from "../md-sync.ts";
+export type { MdSyncStatus, MdSyncReport, MdSyncState, MdSyncReason, MdTarget, MdSyncStyle } from "../md-sync.ts";
+export type { RagIgnoreEntry } from "../chunking.ts";
+export { computeCoverage, coverageVerdictLabel } from "../coverage.ts";
+export { autoCompleteCoverage, convertOneDocument } from "../auto-fix.ts";
+export type { AutoFixOptions, AutoFixResult, AutoFixOutcome } from "../auto-fix.ts";
+export type { CoverageReport, CoverageVerdict } from "../coverage.ts";
+export { embed, embedBatch, rerank, isRerankerEnabled } from "../embed.ts";
+export type { ScoredChunk, ParentContent } from "../search.ts";
+export { cosineSimilarity, normalize, hybridSearch } from "../search.ts";
+export { isIndexStale, indexFiles } from "../indexing.ts";
+export type { ProgressCallbacks } from "../indexing.ts";
 
 // ─── Extension ────────────────────────────────────────────────────────────────
 
