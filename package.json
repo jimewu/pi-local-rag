@@ -11,7 +11,7 @@
     ".": "./extensions/index.ts"
   },
   "files": [
-    "index.ts",
+    "extensions/index.ts",
     "cli.ts",
     "bin/rag",
     "constants.ts",
